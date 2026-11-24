@@ -1,0 +1,1347 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Download,
+  Eraser,
+  FilePlus2,
+  Highlighter,
+  Lock,
+  Printer,
+  QrCode,
+  RotateCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { TOOL_CATALOG } from '../i18n/translations';
+import {
+  applySignatureOverlay,
+  applyWatermarkOverlay,
+  detectCountCamPoints,
+  estimateDataUrlBytes,
+  flattenAnnotationsOnImage,
+  formatBytes,
+  generateSampleCanvasImage,
+  loadImageElement,
+  makeThumbnail300,
+  removeSignOrWatermarkFilter,
+  restorePictureFilter,
+  scaleAndFilterImage,
+  stitchLongImage,
+} from '../services/imageEngine';
+import { decodeQrFromImageUrl, decodeQrFromVideoFrame } from '../services/offlineSmartEngine';
+import {
+  addProtectedCoverMetadata,
+  exportAsExcelCsv,
+  exportAsPptHtmlSlides,
+  exportAsWordRtf,
+  mergeDocumentsToPdf,
+  safeFileName,
+  splitDocumentPages,
+  triggerBlobDownload,
+} from '../services/pdfEngine';
+import type {
+  AnnotationItem,
+  DocumentItem,
+  Language,
+  PaperSize,
+  SignatureAsset,
+  ToolId,
+} from '../types/app';
+
+interface ToolWorkspaceModalProps {
+  toolId: ToolId | null;
+  initialDoc: DocumentItem | null;
+  documents: DocumentItem[];
+  signatures: SignatureAsset[];
+  language: Language;
+  defaultPaperSize: PaperSize;
+  activeFolderId: string | null;
+  onClose: () => void;
+  onSaveDocument: (doc: DocumentItem) => Promise<void>;
+  onUpdateDocument: (doc: DocumentItem) => Promise<void>;
+  onSaveSignature: (sig: SignatureAsset) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
+  toolId,
+  initialDoc,
+  documents,
+  signatures,
+  language,
+  defaultPaperSize,
+  activeFolderId,
+  onClose,
+  onSaveDocument,
+  onUpdateDocument,
+  onSaveSignature,
+  onToast,
+}) => {
+  const [selectedDocId, setSelectedDocId] = useState<string>(initialDoc?.id || documents[0]?.id || '');
+  const [mergeSelectedIds, setMergeSelectedIds] = useState<string[]>([]);
+  const [splitSelectedPages, setSplitSelectedPages] = useState<number[]>([0]);
+  const [watermarkText, setWatermarkText] = useState('CONFIDENTIAL');
+  const [watermarkOpacity, setWatermarkOpacity] = useState(0.28);
+  const [watermarkTiled, setWatermarkTiled] = useState(true);
+  const [compressQuality, setCompressQuality] = useState(60);
+  const [compressPreviewUrl, setCompressPreviewUrl] = useState<string | null>(null);
+  const [compressBytes, setCompressBytes] = useState<number>(0);
+  const [lockPin, setLockPin] = useState('1234');
+  const [removeThreshold, setRemoveThreshold] = useState(155);
+  const [restoreSharpen, setRestoreSharpen] = useState(0.45);
+  const [restoreLift, setRestoreLift] = useState(14);
+  const [processedPreview, setProcessedPreview] = useState<string | null>(null);
+
+  const [annList, setAnnList] = useState<AnnotationItem[]>([]);
+  const [annStroke, setAnnStroke] = useState<AnnotationItem | null>(null);
+  const [annColor, setAnnColor] = useState('#FACC15');
+
+  const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isDrawingSig, setIsDrawingSig] = useState(false);
+
+  const patchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [isPatching, setIsPatching] = useState(false);
+
+  const [countCamImg, setCountCamImg] = useState<string>('');
+  const [countPoints, setCountPoints] = useState<Array<{ xPct: number; yPct: number }>>([]);
+
+  const [qrResult, setQrResult] = useState<string>('');
+  const [qrCamActive, setQrCamActive] = useState(false);
+  const [qrInputText, setQrInputText] = useState('https://github.com');
+  const qrVideoRef = useRef<HTMLVideoElement | null>(null);
+  const qrStreamRef = useRef<MediaStream | null>(null);
+
+  const [sortPagesOrder, setSortPagesOrder] = useState<DocumentItem['pages']>([]);
+
+  const fileUploadRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSelectedDocId(initialDoc?.id || documents[0]?.id || '');
+    setProcessedPreview(null);
+    setCompressPreviewUrl(null);
+    setQrResult('');
+    setAnnList([]);
+    if (toolId === 'edit_merge' && documents.length >= 2) {
+      setMergeSelectedIds([documents[0].id, documents[1].id]);
+    }
+    if (toolId === 'util_countcam') {
+      const sample = generateSampleCanvasImage('CountCam Sample', '', [], 'countcam');
+      setCountCamImg(sample);
+      detectCountCamPoints(sample).then(setCountPoints);
+    }
+    return () => {
+      if (qrStreamRef.current) {
+        qrStreamRef.current.getTracks().forEach((t) => t.stop());
+        qrStreamRef.current = null;
+      }
+    };
+  }, [toolId, initialDoc, documents]);
+
+  const activeDoc = documents.find((d) => d.id === selectedDocId) || documents[0] || null;
+  const toolMeta = TOOL_CATALOG.find((t) => t.id === toolId);
+
+  useEffect(() => {
+    if (activeDoc && toolId === 'edit_sort') {
+      setSortPagesOrder([...activeDoc.pages]);
+    }
+  }, [activeDoc, toolId]);
+
+  useEffect(() => {
+    if (toolId === 'edit_smart_delete' && activeDoc?.pages[0] && patchCanvasRef.current) {
+      loadImageElement(activeDoc.pages[0].imageDataUrl).then((img) => {
+        const c = patchCanvasRef.current;
+        if (!c) return;
+        c.width = Math.min(720, img.naturalWidth);
+        c.height = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * c.width);
+        c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+      });
+    }
+  }, [toolId, activeDoc]);
+
+  useEffect(() => {
+    if (toolId === 'edit_compress' && activeDoc?.pages[0]) {
+      const qLevel = compressQuality / 100;
+      loadImageElement(activeDoc.pages[0].imageDataUrl).then((img) => {
+        const canvas = document.createElement('canvas');
+        const scale = compressQuality < 55 ? 0.65 : compressQuality < 75 ? 0.82 : 1;
+        canvas.width = Math.max(200, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(200, Math.round(img.naturalHeight * scale));
+        canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const url = canvas.toDataURL('image/jpeg', qLevel);
+        setCompressPreviewUrl(url);
+        setCompressBytes(estimateDataUrlBytes(url) * activeDoc.pages.length);
+      });
+    }
+  }, [toolId, activeDoc, compressQuality]);
+
+  if (!toolId) return null;
+
+  const handleFileImportInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    if (toolId === 'import_image') {
+      const imageUrls: string[] = [];
+      for (const f of files) {
+        const url = await new Promise<string>((res) => {
+          const r = new FileReader();
+          r.onload = () => res(String(r.result));
+          r.readAsDataURL(f);
+        });
+        const scaled = await scaleAndFilterImage(url, 'original', 'balanced');
+        imageUrls.push(scaled.dataUrl);
+      }
+      const firstThumb = await makeThumbnail300(imageUrls[0]);
+      const pages = await Promise.all(
+        imageUrls.map(async (u, idx) => {
+          const m = await makeThumbnail300(u);
+          return {
+            id: `pg-${Date.now()}-${idx}`,
+            pageIndex: idx,
+            imageDataUrl: u,
+            ocrText: files[idx]?.name || '',
+            width: m.width,
+            height: m.height,
+          };
+        })
+      );
+      await onSaveDocument({
+        id: `doc-${Date.now()}`,
+        folderId: activeFolderId,
+        title: files[0].name.replace(/\.[^.]+$/, '') || 'Imported_Images',
+        kind: 'image',
+        scanMode: 'import',
+        pageCount: pages.length,
+        sizeBytes: imageUrls.reduce((a, u) => a + estimateDataUrlBytes(u), 0),
+        thumbDataUrl: firstThumb.thumbUrl,
+        pages,
+        isLocked: false,
+        starred: false,
+        deletedAt: null,
+        lastOpenedAt: Date.now(),
+        createdAt: Date.now(),
+      });
+      onToast(language === 'id' ? `${files.length} gambar diimpor.` : `${files.length} image(s) imported.`);
+      onClose();
+      return;
+    }
+
+    const file = files[0];
+    const isPdf = file.name.toLowerCase().endsWith('.pdf');
+    let textContent = '';
+    let pdfBase64: string | undefined;
+
+    if (isPdf) {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      pdfBase64 = btoa(bin);
+      textContent = `PDF Document: ${file.name} (${formatBytes(file.size)})`;
+    } else {
+      textContent = await file.text();
+    }
+
+    const previewImg = generateSampleCanvasImage(
+      file.name,
+      `${formatBytes(file.size)} · Imported File`,
+      textContent.split(/\r?\n/).slice(0, 12),
+      'doc'
+    );
+    const thumb = await makeThumbnail300(previewImg);
+
+    await onSaveDocument({
+      id: `doc-${Date.now()}`,
+      folderId: activeFolderId,
+      title: file.name.replace(/\.[^.]+$/, ''),
+      kind: isPdf ? 'pdf' : 'doc',
+      scanMode: 'import',
+      pageCount: 1,
+      sizeBytes: file.size,
+      thumbDataUrl: thumb.thumbUrl,
+      pages: [
+        {
+          id: `pg-${Date.now()}`,
+          pageIndex: 0,
+          imageDataUrl: previewImg,
+          ocrText: textContent.slice(0, 4000),
+          width: thumb.width,
+          height: thumb.height,
+        },
+      ],
+      pdfBase64,
+      isLocked: false,
+      starred: false,
+      deletedAt: null,
+      lastOpenedAt: Date.now(),
+      createdAt: Date.now(),
+    });
+    onToast(language === 'id' ? 'File berhasil diimpor.' : 'File imported to Vault.');
+    onClose();
+  };
+
+  const getCanvasPoint = (canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const applyPatchAt = (clientX: number, clientY: number) => {
+    const canvas = patchCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasPoint(canvas, clientX, clientY);
+    const r = 14;
+    const sx = Math.max(0, Math.round(x - r * 2));
+    const sy = Math.max(0, Math.round(y - r * 2));
+    const sample = ctx.getImageData(sx, sy, 1, 1).data;
+    ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  const renderDocPicker = () => (
+    <div className="space-y-1.5">
+      <label className="block text-xs font-medium text-zinc-600 dark:text-[#d6d6d5]">
+        {language === 'id' ? 'Pilih Dokumen' : 'Select Document'}
+      </label>
+      <select
+        value={selectedDocId}
+        onChange={(e) => {
+          setSelectedDocId(e.target.value);
+          setProcessedPreview(null);
+        }}
+        className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2.5 text-sm text-[#040404] dark:text-[#f9f8f9]"
+      >
+        {documents.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.title} ({d.pageCount}p · {formatBytes(d.sizeBytes)})
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
+  const saveModifiedFirstPage = async (newDataUrl: string, suffix: string) => {
+    if (!activeDoc) return;
+    const thumb = await makeThumbnail300(newDataUrl);
+    const pages = activeDoc.pages.map((p, idx) =>
+      idx === 0 ? { ...p, imageDataUrl: newDataUrl, width: thumb.width, height: thumb.height } : p
+    );
+    await onSaveDocument({
+      ...activeDoc,
+      id: `doc-${Date.now()}`,
+      title: `${activeDoc.title}_${suffix}`,
+      thumbDataUrl: thumb.thumbUrl,
+      pages,
+      sizeBytes: pages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
+      deletedAt: null,
+      lastOpenedAt: Date.now(),
+      createdAt: Date.now(),
+    });
+    onToast(language === 'id' ? 'Salinan baru disimpan!' : 'Saved edited copy to Vault!');
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#FAFAFA] dark:bg-[#000000]">
+      <header className="no-print flex items-center justify-between border-b border-zinc-200 dark:border-[#1d1d1d] bg-white dark:bg-[#0b0b0b] px-4 py-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="min-w-0">
+            <h2 className="text-base font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
+              {toolMeta?.label[language]}
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-[#d6d6d5] truncate">
+              {toolMeta?.desc[language]}
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 max-w-2xl w-full mx-auto space-y-5">
+        {/* IMPORT IMAGE / FILE */}
+        {(toolId === 'import_image' || toolId === 'import_file') && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-8 text-center space-y-4">
+            <FilePlus2 className="w-9 h-9 mx-auto text-[#040404] dark:text-[#f9f8f9]" />
+            <p className="text-sm text-zinc-600 dark:text-[#d6d6d5]">
+              {toolId === 'import_image'
+                ? language === 'id'
+                  ? 'Pilih satu atau beberapa gambar (JPG, PNG, WebP) untuk disimpan ke Brankas lokal.'
+                  : 'Select one or more images (JPG, PNG, WebP) to save into your offline Vault.'
+                : language === 'id'
+                  ? 'Pilih file PDF, TXT, CSV, atau HTML untuk diindeks dan dikelola offline.'
+                  : 'Select a PDF, TXT, CSV, or HTML file to index and manage offline.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => fileUploadRef.current?.click()}
+              className="min-h-[48px] px-7 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Pilih File dari Perangkat' : 'Choose File from Device'}
+            </button>
+            <input
+              ref={fileUploadRef}
+              type="file"
+              multiple={toolId === 'import_image'}
+              accept={toolId === 'import_image' ? 'image/*' : '.pdf,.txt,.csv,.html,.md'}
+              className="hidden"
+              onChange={handleFileImportInput}
+            />
+          </div>
+        )}
+
+        {/* ANNOTATE & HIGHLIGHT */}
+        {toolId === 'edit_annotate' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            {renderDocPicker()}
+            <div className="flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-[#d6d6d5]">
+                <Highlighter className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff]" />
+                {language === 'id' ? 'Coret dengan jari untuk stabilo' : 'Drag across page to highlight'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {['#FACC15', '#a3cfff', '#EF4444'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setAnnColor(c)}
+                    className={`h-6 w-6 rounded-full border-2 ${annColor === c ? 'border-[#040404] dark:border-white' : 'border-zinc-300 dark:border-[#333333]'}`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+            <div
+              className="relative overflow-hidden border border-zinc-200 dark:border-[#1d1d1d] touch-none cursor-crosshair"
+              onPointerDown={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                const pt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+                setAnnStroke({ id: `a-${Date.now()}`, kind: 'highlighter', color: annColor, points: [pt] });
+              }}
+              onPointerMove={(e) => {
+                if (!annStroke) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                const pt = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+                setAnnStroke((prev) => (prev ? { ...prev, points: [...(prev.points || []), pt] } : null));
+              }}
+              onPointerUp={() => {
+                if (annStroke) {
+                  setAnnList((prev) => [...prev, annStroke]);
+                  setAnnStroke(null);
+                }
+              }}
+            >
+              <img src={activeDoc.pages[0].imageDataUrl} alt="Annotate" className="w-full h-auto block pointer-events-none" />
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full">
+                {[...annList, ...(annStroke ? [annStroke] : [])].map((ann) =>
+                  ann.points && ann.points.length > 1 ? (
+                    <path
+                      key={ann.id}
+                      d={ann.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`).join(' ')}
+                      fill="none"
+                      stroke={ann.color}
+                      strokeOpacity={0.42}
+                      strokeWidth={3.2}
+                      strokeLinecap="round"
+                    />
+                  ) : null
+                )}
+              </svg>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const flattened = await flattenAnnotationsOnImage(activeDoc.pages[0].imageDataUrl, annList);
+                await saveModifiedFirstPage(flattened, 'annotated');
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Simpan Dokumen Teranotasi' : 'Save Annotated Copy'}
+            </button>
+          </div>
+        )}
+
+        {/* SIGNATURE PAD + STAMP */}
+        {toolId === 'edit_signature' && (
+          <div className="space-y-4">
+            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9]">
+                  {language === 'id' ? 'Kanvas Tanda Tangan' : 'Draw Signature'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const c = sigCanvasRef.current;
+                    if (c) c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+                  }}
+                  className="text-xs text-red-600 dark:text-red-400 font-medium"
+                >
+                  {language === 'id' ? 'Hapus' : 'Clear'}
+                </button>
+              </div>
+              <canvas
+                ref={sigCanvasRef}
+                width={560}
+                height={200}
+                onPointerDown={(e) => {
+                  const c = sigCanvasRef.current;
+                  if (!c) return;
+                  setIsDrawingSig(true);
+                  const ctx = c.getContext('2d')!;
+                  ctx.strokeStyle = '#040404';
+                  ctx.lineWidth = 4;
+                  ctx.lineCap = 'round';
+                  const p = getCanvasPoint(c, e.clientX, e.clientY);
+                  ctx.beginPath();
+                  ctx.moveTo(p.x, p.y);
+                }}
+                onPointerMove={(e) => {
+                  if (!isDrawingSig || !sigCanvasRef.current) return;
+                  const ctx = sigCanvasRef.current.getContext('2d')!;
+                  const p = getCanvasPoint(sigCanvasRef.current, e.clientX, e.clientY);
+                  ctx.lineTo(p.x, p.y);
+                  ctx.stroke();
+                }}
+                onPointerUp={() => setIsDrawingSig(false)}
+                className="w-full h-44 border border-dashed border-zinc-300 dark:border-[#2d2d2d] bg-white touch-none cursor-crosshair"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const c = sigCanvasRef.current;
+                  if (!c) return;
+                  const dataUrl = c.toDataURL('image/png');
+                  await onSaveSignature({
+                    id: `sig-${Date.now()}`,
+                    label: `Signature ${signatures.length + 1}`,
+                    dataUrl,
+                    createdAt: Date.now(),
+                  });
+                  onToast(language === 'id' ? 'Tanda tangan disimpan!' : 'Signature saved!');
+                }}
+                className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+              >
+                {language === 'id' ? 'Simpan Tanda Tangan' : 'Save Reusable Signature'}
+              </button>
+            </div>
+
+            {signatures.length > 0 && activeDoc && (
+              <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+                {renderDocPicker()}
+                <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">
+                  {language === 'id' ? 'Ketuk tanda tangan untuk ditempel ke dokumen:' : 'Tap a saved signature to stamp onto document:'}
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {signatures.map((sig) => (
+                    <button
+                      key={sig.id}
+                      type="button"
+                      onClick={async () => {
+                        const stamped = await applySignatureOverlay(activeDoc.pages[0].imageDataUrl, sig.dataUrl);
+                        await saveModifiedFirstPage(stamped, 'signed');
+                      }}
+                      className="border border-zinc-200 dark:border-[#1d1d1d] bg-white p-2.5 hover:border-[#040404] dark:hover:border-[#a3cfff]"
+                    >
+                      <img src={sig.dataUrl} alt={sig.label} className="h-14 mx-auto object-contain" />
+                      <span className="block text-[11px] text-zinc-600 mt-1">{sig.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* WATERMARK */}
+        {toolId === 'edit_watermark' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            {renderDocPicker()}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-zinc-600 dark:text-[#d6d6d5]">Watermark Text</label>
+              <input
+                value={watermarkText}
+                onChange={(e) => setWatermarkText(e.target.value)}
+                className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2 text-sm"
+              />
+              <div className="flex items-center justify-between text-xs">
+                <span>Opacity: {Math.round(watermarkOpacity * 100)}%</span>
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={watermarkTiled}
+                    onChange={(e) => setWatermarkTiled(e.target.checked)}
+                    className="accent-[#040404] dark:accent-[#a3cfff]"
+                  />
+                  {language === 'id' ? 'Pola Ubin' : 'Tiled'}
+                </label>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={75}
+                value={Math.round(watermarkOpacity * 100)}
+                onChange={(e) => setWatermarkOpacity(Number(e.target.value) / 100)}
+                className="w-full accent-[#040404] dark:accent-[#a3cfff]"
+              />
+            </div>
+            {processedPreview && (
+              <img src={processedPreview} alt="Watermark preview" className="w-full max-h-64 object-contain border border-zinc-200 dark:border-[#1d1d1d]" />
+            )}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await applyWatermarkOverlay(
+                    activeDoc.pages[0].imageDataUrl,
+                    watermarkText,
+                    watermarkOpacity,
+                    watermarkTiled
+                  );
+                  setProcessedPreview(res);
+                }}
+                className="min-h-[44px] rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-sm font-medium"
+              >
+                {language === 'id' ? 'Pratinjau' : 'Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res =
+                    processedPreview ||
+                    (await applyWatermarkOverlay(
+                      activeDoc.pages[0].imageDataUrl,
+                      watermarkText,
+                      watermarkOpacity,
+                      watermarkTiled
+                    ));
+                  await saveModifiedFirstPage(res, 'watermark');
+                }}
+                className="min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+              >
+                {language === 'id' ? 'Simpan Salinan' : 'Save Copy'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* SMART DELETE PATCH BRUSH */}
+        {toolId === 'edit_smart_delete' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+            {renderDocPicker()}
+            <p className="text-xs text-zinc-500 dark:text-[#d6d6d5] inline-flex items-center gap-1.5">
+              <Eraser className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff]" />
+              {language === 'id'
+                ? 'Usap jari pada noda atau teks untuk menambal warna kertas di sekitarnya.'
+                : 'Drag across marks or smudges to heal using nearby paper background color.'}
+            </p>
+            <canvas
+              ref={patchCanvasRef}
+              onPointerDown={(e) => {
+                setIsPatching(true);
+                applyPatchAt(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (isPatching) applyPatchAt(e.clientX, e.clientY);
+              }}
+              onPointerUp={() => setIsPatching(false)}
+              className="w-full border border-zinc-200 dark:border-[#1d1d1d] touch-none cursor-crosshair"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                if (!patchCanvasRef.current) return;
+                await saveModifiedFirstPage(patchCanvasRef.current.toDataURL('image/jpeg', 0.86), 'healed');
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Simpan Hasil Hapus Cerdas' : 'Save Patched Document'}
+            </button>
+          </div>
+        )}
+
+        {/* REMOVE SIGN OR WATERMARK / RESTORE PIC */}
+        {(toolId === 'edit_remove_mark' || toolId === 'edit_restore_pic') && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            {renderDocPicker()}
+            {toolId === 'edit_remove_mark' ? (
+              <div>
+                <label className="text-xs font-medium">
+                  {language === 'id' ? 'Ambang Pembersihan Cap/Watermark:' : 'Stamp/Watermark Cutoff:'} {removeThreshold}
+                </label>
+                <input
+                  type="range"
+                  min={100}
+                  max={220}
+                  value={removeThreshold}
+                  onChange={(e) => setRemoveThreshold(Number(e.target.value))}
+                  className="w-full mt-1 accent-[#040404] dark:accent-[#a3cfff]"
+                />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <label className="text-xs font-medium block">
+                  {language === 'id' ? 'Ketajaman:' : 'Sharpen:'} {Math.round(restoreSharpen * 100)}%
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={90}
+                  value={Math.round(restoreSharpen * 100)}
+                  onChange={(e) => setRestoreSharpen(Number(e.target.value) / 100)}
+                  className="w-full accent-[#040404] dark:accent-[#a3cfff]"
+                />
+                <label className="text-xs font-medium block">
+                  {language === 'id' ? 'Angkat Bayangan:' : 'Shadow Lift:'} +{restoreLift}
+                </label>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  value={restoreLift}
+                  onChange={(e) => setRestoreLift(Number(e.target.value))}
+                  className="w-full accent-[#040404] dark:accent-[#a3cfff]"
+                />
+              </div>
+            )}
+            <img
+              src={processedPreview || activeDoc.pages[0]?.imageDataUrl}
+              alt="Preview"
+              className="w-full max-h-64 object-contain border border-zinc-200 dark:border-[#1d1d1d]"
+            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res =
+                    toolId === 'edit_remove_mark'
+                      ? await removeSignOrWatermarkFilter(activeDoc.pages[0].imageDataUrl, removeThreshold)
+                      : await restorePictureFilter(activeDoc.pages[0].imageDataUrl, restoreSharpen, restoreLift);
+                  setProcessedPreview(res);
+                }}
+                className="min-h-[44px] rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-sm font-medium"
+              >
+                {language === 'id' ? 'Terapkan Filter' : 'Apply Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res =
+                    processedPreview ||
+                    (toolId === 'edit_remove_mark'
+                      ? await removeSignOrWatermarkFilter(activeDoc.pages[0].imageDataUrl, removeThreshold)
+                      : await restorePictureFilter(activeDoc.pages[0].imageDataUrl, restoreSharpen, restoreLift));
+                  await saveModifiedFirstPage(res, toolId === 'edit_remove_mark' ? 'cleaned' : 'restored');
+                }}
+                className="min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+              >
+                {language === 'id' ? 'Simpan' : 'Save Copy'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* MERGE FILE PDF */}
+        {toolId === 'edit_merge' && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+            <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">
+              {language === 'id'
+                ? 'Pilih minimal 2 dokumen untuk digabung menjadi 1 file PDF:'
+                : 'Select 2 or more documents to merge into one PDF:'}
+            </p>
+            <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d] max-h-64 overflow-y-auto">
+              {documents.map((d) => {
+                const checked = mergeSelectedIds.includes(d.id);
+                return (
+                  <label key={d.id} className="flex items-center gap-3 py-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setMergeSelectedIds((prev) =>
+                          checked ? prev.filter((x) => x !== d.id) : [...prev, d.id]
+                        )
+                      }
+                      className="h-4 w-4 accent-[#040404] dark:accent-[#a3cfff]"
+                    />
+                    <img src={d.thumbDataUrl} alt="" className="h-9 w-7 object-cover border border-zinc-200 dark:border-[#1d1d1d]" />
+                    <span className="text-sm flex-1 truncate">{d.title}</span>
+                    <span className="text-xs font-mono text-zinc-500 dark:text-[#d6d6d5]">{d.pageCount}p</span>
+                  </label>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={mergeSelectedIds.length < 2}
+              onClick={async () => {
+                const selectedDocs = documents.filter((d) => mergeSelectedIds.includes(d.id));
+                const { pdfBase64, pageImages, pdfBytes } = await mergeDocumentsToPdf(selectedDocs, defaultPaperSize);
+                const thumb = await makeThumbnail300(pageImages[0]);
+                const pages = await Promise.all(
+                  pageImages.map(async (u, idx) => {
+                    const m = await makeThumbnail300(u);
+                    return {
+                      id: `pg-${Date.now()}-${idx}`,
+                      pageIndex: idx,
+                      imageDataUrl: u,
+                      ocrText: '',
+                      width: m.width,
+                      height: m.height,
+                    };
+                  })
+                );
+                await onSaveDocument({
+                  id: `doc-${Date.now()}`,
+                  folderId: activeFolderId,
+                  title: `Merged_${selectedDocs.length}_Files`,
+                  kind: 'pdf',
+                  scanMode: 'merged',
+                  pageCount: pages.length,
+                  sizeBytes: pdfBytes.length,
+                  thumbDataUrl: thumb.thumbUrl,
+                  pages,
+                  pdfBase64,
+                  isLocked: false,
+                  starred: false,
+                  deletedAt: null,
+                  lastOpenedAt: Date.now(),
+                  createdAt: Date.now(),
+                });
+                onToast(language === 'id' ? 'PDF berhasil digabung!' : 'Merged PDF saved!');
+                onClose();
+              }}
+              className="w-full min-h-[48px] rounded-full bg-[#040404] dark:bg-[#ededed] disabled:opacity-40 text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id'
+                ? `Gabung ${mergeSelectedIds.length} Dokumen`
+                : `Merge ${mergeSelectedIds.length} Documents`}
+            </button>
+          </div>
+        )}
+
+        {/* SPLIT FILE PDF */}
+        {toolId === 'edit_split' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+            {renderDocPicker()}
+            <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">
+              {language === 'id'
+                ? 'Centang halaman yang ingin dipisah menjadi PDF baru:'
+                : 'Select pages to extract into a new PDF:'}
+            </p>
+            <div className="grid grid-cols-3 gap-2.5">
+              {activeDoc.pages.map((p, idx) => {
+                const picked = splitSelectedPages.includes(idx);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() =>
+                      setSplitSelectedPages((prev) =>
+                        picked ? prev.filter((x) => x !== idx) : [...prev, idx]
+                      )
+                    }
+                    className={`border p-1.5 text-center ${
+                      picked
+                        ? 'border-[#040404] dark:border-[#a3cfff] bg-zinc-100 dark:bg-[#161616]'
+                        : 'border-zinc-200 dark:border-[#1d1d1d]'
+                    }`}
+                  >
+                    <img src={p.imageDataUrl} alt="" className="h-24 w-full object-cover" />
+                    <span className="block text-xs font-mono mt-1">Page {idx + 1}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={splitSelectedPages.length === 0}
+              onClick={async () => {
+                const { pdfBytes, pdfBase64, selectedUrls } = await splitDocumentPages(
+                  activeDoc,
+                  splitSelectedPages.sort((a, b) => a - b),
+                  defaultPaperSize
+                );
+                const thumb = await makeThumbnail300(selectedUrls[0]);
+                await onSaveDocument({
+                  id: `doc-${Date.now()}`,
+                  folderId: activeFolderId,
+                  title: `${activeDoc.title}_Split`,
+                  kind: 'pdf',
+                  scanMode: 'split',
+                  pageCount: selectedUrls.length,
+                  sizeBytes: pdfBytes.length,
+                  thumbDataUrl: thumb.thumbUrl,
+                  pages: selectedUrls.map((u, idx) => ({
+                    id: `pg-${Date.now()}-${idx}`,
+                    pageIndex: idx,
+                    imageDataUrl: u,
+                    ocrText: '',
+                    width: thumb.width,
+                    height: thumb.height,
+                  })),
+                  pdfBase64,
+                  isLocked: false,
+                  starred: false,
+                  deletedAt: null,
+                  lastOpenedAt: Date.now(),
+                  createdAt: Date.now(),
+                });
+                onToast(language === 'id' ? 'Halaman dipisah ke PDF baru!' : 'Split PDF saved!');
+                onClose();
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Ekstrak Halaman Terpilih' : 'Extract Selected Pages'}
+            </button>
+          </div>
+        )}
+
+        {/* SORT PAGES */}
+        {toolId === 'edit_sort' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+            {renderDocPicker()}
+            <div className="space-y-2">
+              {sortPagesOrder.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="flex items-center gap-3 border border-zinc-200 dark:border-[#1d1d1d] p-2"
+                >
+                  <img src={p.imageDataUrl} alt="" className="h-14 w-11 object-cover border border-zinc-200 dark:border-[#1d1d1d]" />
+                  <span className="text-sm font-mono flex-1">Page {idx + 1}</span>
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => {
+                      const next = [...sortPagesOrder];
+                      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                      setSortPagesOrder(next);
+                    }}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-zinc-200 dark:border-[#1d1d1d] disabled:opacity-30"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === sortPagesOrder.length - 1}
+                    onClick={() => {
+                      const next = [...sortPagesOrder];
+                      [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                      setSortPagesOrder(next);
+                    }}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-zinc-200 dark:border-[#1d1d1d] disabled:opacity-30"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const rotated = await scaleAndFilterImage(p.imageDataUrl, 'original', 'balanced', 90);
+                      setSortPagesOrder((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, imageDataUrl: rotated.dataUrl } : item))
+                      );
+                    }}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-zinc-200 dark:border-[#1d1d1d]"
+                  >
+                    <RotateCw className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sortPagesOrder.length <= 1}
+                    onClick={() => setSortPagesOrder((prev) => prev.filter((_, i) => i !== idx))}
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 disabled:opacity-30"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const thumb = await makeThumbnail300(sortPagesOrder[0].imageDataUrl);
+                await onUpdateDocument({
+                  ...activeDoc,
+                  pages: sortPagesOrder.map((p, idx) => ({ ...p, pageIndex: idx })),
+                  pageCount: sortPagesOrder.length,
+                  thumbDataUrl: thumb.thumbUrl,
+                  lastOpenedAt: Date.now(),
+                });
+                onToast(language === 'id' ? 'Urutan halaman disimpan!' : 'Page order saved!');
+                onClose();
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Simpan Urutan' : 'Save Page Order'}
+            </button>
+          </div>
+        )}
+
+        {/* LOCK PDF */}
+        {toolId === 'edit_lock' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            {renderDocPicker()}
+            <div>
+              <label className="text-xs font-medium block mb-1">
+                {language === 'id' ? 'PIN Proteksi Dokumen (min 4 karakter)' : 'Document Protection PIN (min 4 chars)'}
+              </label>
+              <input
+                type="password"
+                value={lockPin}
+                onChange={(e) => setLockPin(e.target.value)}
+                className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2.5 font-mono text-sm"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={lockPin.length < 4}
+              onClick={async () => {
+                const { pdfBase64 } = await addProtectedCoverMetadata(activeDoc, lockPin, defaultPaperSize);
+                await onUpdateDocument({
+                  ...activeDoc,
+                  isLocked: true,
+                  pinCode: lockPin,
+                  pdfBase64,
+                });
+                onToast(language === 'id' ? 'Dokumen dikunci dengan PIN!' : 'Document locked with PIN!');
+                onClose();
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium inline-flex items-center justify-center gap-2"
+            >
+              <Lock className="w-4 h-4" />
+              {language === 'id' ? 'Kunci Dokumen & PDF' : 'Lock Document & PDF'}
+            </button>
+          </div>
+        )}
+
+        {/* COMPRESS */}
+        {toolId === 'edit_compress' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            {renderDocPicker()}
+            <div className="flex items-center justify-between text-xs font-mono">
+              <span>Original: {formatBytes(activeDoc.sizeBytes)}</span>
+              <span className="text-[#0369a1] dark:text-[#a3cfff] font-medium">
+                Compressed: {formatBytes(compressBytes || activeDoc.sizeBytes)}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={30}
+              max={90}
+              value={compressQuality}
+              onChange={(e) => setCompressQuality(Number(e.target.value))}
+              className="w-full accent-[#040404] dark:accent-[#a3cfff]"
+            />
+            <div className="flex justify-between text-[11px] text-zinc-500 dark:text-[#d6d6d5]">
+              <span>Eco (30%)</span>
+              <span>Balanced ({compressQuality}%)</span>
+              <span>HD (90%)</span>
+            </div>
+            {compressPreviewUrl && (
+              <img src={compressPreviewUrl} alt="Compressed preview" className="w-full max-h-56 object-contain border border-zinc-200 dark:border-[#1d1d1d]" />
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                if (!compressPreviewUrl) return;
+                await saveModifiedFirstPage(compressPreviewUrl, `compressed_${compressQuality}`);
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+            >
+              {language === 'id' ? 'Simpan PDF/Gambar Terkompresi' : 'Save Compressed Copy'}
+            </button>
+          </div>
+        )}
+
+        {/* CONVERSIONS */}
+        {(toolId === 'convert_word' ||
+          toolId === 'convert_excel' ||
+          toolId === 'convert_ppt' ||
+          toolId === 'convert_image' ||
+          toolId === 'convert_long_image') &&
+          activeDoc && (
+            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+              {renderDocPicker()}
+              <button
+                type="button"
+                onClick={async () => {
+                  if (toolId === 'convert_word') {
+                    exportAsWordRtf(activeDoc);
+                  } else if (toolId === 'convert_excel') {
+                    exportAsExcelCsv(activeDoc);
+                  } else if (toolId === 'convert_ppt') {
+                    exportAsPptHtmlSlides(activeDoc);
+                  } else if (toolId === 'convert_image') {
+                    const res = await fetch(activeDoc.pages[0].imageDataUrl);
+                    triggerBlobDownload(await res.blob(), `${safeFileName(activeDoc.title)}.jpg`);
+                  } else if (toolId === 'convert_long_image') {
+                    const stitched = await stitchLongImage(activeDoc.pages.map((p) => p.imageDataUrl));
+                    const res = await fetch(stitched);
+                    triggerBlobDownload(await res.blob(), `${safeFileName(activeDoc.title)}_long.jpg`);
+                  }
+                  onToast(language === 'id' ? 'Ekspor selesai!' : 'Export complete!');
+                }}
+                className="w-full min-h-[48px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium inline-flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" />
+                {language === 'id' ? 'Konversi & Unduh Sekarang' : 'Convert & Download Now'}
+              </button>
+            </div>
+          )}
+
+        {/* COUNTCAM */}
+        {toolId === 'util_countcam' && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">{language === 'id' ? 'Total Terhitung' : 'Detected Count'}</p>
+                <p className="text-2xl font-mono font-medium text-[#0369a1] dark:text-[#a3cfff]">{countPoints.length}</p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileUploadRef.current?.click()}
+                  className="px-4 py-2 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-xs font-medium"
+                >
+                  {language === 'id' ? 'Unggah Foto' : 'Upload Photo'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => detectCountCamPoints(countCamImg).then(setCountPoints)}
+                  className="px-4 py-2 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
+                >
+                  {language === 'id' ? 'Hitung Ulang' : 'Auto Detect'}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="relative overflow-hidden border border-zinc-200 dark:border-[#1d1d1d] cursor-crosshair"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+                const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+                const nearIdx = countPoints.findIndex((p) => Math.hypot(p.xPct - xPct, p.yPct - yPct) < 5);
+                if (nearIdx >= 0) {
+                  setCountPoints((prev) => prev.filter((_, idx) => idx !== nearIdx));
+                } else {
+                  setCountPoints((prev) => [...prev, { xPct, yPct }]);
+                }
+              }}
+            >
+              {countCamImg && <img src={countCamImg} alt="CountCam" className="w-full h-auto block" />}
+              {countPoints.map((pt, idx) => (
+                <div
+                  key={idx}
+                  style={{ left: `${pt.xPct}%`, top: `${pt.yPct}%` }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 h-6 w-6 rounded-full bg-[#ededed] text-[#040404] text-[10px] font-mono font-bold flex items-center justify-center border-2 border-[#040404] shadow"
+                >
+                  {idx + 1}
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">
+              {language === 'id'
+                ? 'Ketuk benda pada gambar untuk menambah atau menghapus penanda hitungan.'
+                : 'Tap anywhere on the photo to add or remove count markers.'}
+            </p>
+            <input
+              ref={fileUploadRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                const r = new FileReader();
+                r.onload = () => {
+                  const url = String(r.result);
+                  setCountCamImg(url);
+                  detectCountCamPoints(url).then(setCountPoints);
+                };
+                r.readAsDataURL(f);
+              }}
+            />
+          </div>
+        )}
+
+        {/* QR SCAN & MAKER */}
+        {toolId === 'util_qr' && (
+          <div className="space-y-4">
+            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium inline-flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff]" />
+                  {language === 'id' ? 'Pemindai QR Offline (jsQR)' : 'Offline QR Scanner (jsQR)'}
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (qrCamActive) {
+                        qrStreamRef.current?.getTracks().forEach((t) => t.stop());
+                        setQrCamActive(false);
+                        return;
+                      }
+                      try {
+                        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                        qrStreamRef.current = s;
+                        if (qrVideoRef.current) qrVideoRef.current.srcObject = s;
+                        setQrCamActive(true);
+                        const tick = () => {
+                          if (!qrStreamRef.current || !qrVideoRef.current) return;
+                          const decoded = decodeQrFromVideoFrame(qrVideoRef.current);
+                          if (decoded) {
+                            setQrResult(decoded);
+                            qrStreamRef.current.getTracks().forEach((t) => t.stop());
+                            setQrCamActive(false);
+                            return;
+                          }
+                          requestAnimationFrame(tick);
+                        };
+                        requestAnimationFrame(tick);
+                      } catch {
+                        onToast(language === 'id' ? 'Kamera tidak tersedia.' : 'Camera unavailable.');
+                      }
+                    }}
+                    className="px-4 py-2 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
+                  >
+                    {qrCamActive ? 'Stop' : language === 'id' ? 'Kamera' : 'Camera'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => fileUploadRef.current?.click()}
+                    className="px-4 py-2 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-xs font-medium"
+                  >
+                    {language === 'id' ? 'Dari Gambar' : 'From Image'}
+                  </button>
+                </div>
+              </div>
+
+              {qrCamActive && <video ref={qrVideoRef} autoPlay playsInline className="w-full max-h-56 object-cover bg-black" />}
+
+              {qrResult && (
+                <div className="border border-[#0369a1]/40 dark:border-[#a3cfff]/40 bg-zinc-50 dark:bg-[#000000] p-3.5 space-y-2">
+                  <p className="text-xs font-medium text-[#0369a1] dark:text-[#a3cfff]">Decoded QR Payload:</p>
+                  <p className="text-sm font-mono break-all text-[#040404] dark:text-[#f9f8f9]">{qrResult}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(qrResult);
+                      onToast(language === 'id' ? 'Hasil QR disalin.' : 'QR text copied.');
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
+                  >
+                    {language === 'id' ? 'Salin Hasil' : 'Copy Result'}
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileUploadRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const r = new FileReader();
+                  r.onload = async () => {
+                    const decoded = await decodeQrFromImageUrl(String(r.result));
+                    setQrResult(decoded || (language === 'id' ? 'QR tidak terdeteksi pada gambar.' : 'No QR code detected in image.'));
+                  };
+                  r.readAsDataURL(f);
+                }}
+              />
+            </div>
+
+            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-3">
+              <label className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9]">
+                {language === 'id' ? 'Simpan Teks / Tautan QR ke Brankas' : 'Save QR Note / Link to Vault'}
+              </label>
+              <input
+                value={qrInputText}
+                onChange={(e) => setQrInputText(e.target.value)}
+                className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const img = generateSampleCanvasImage('QR Payload Record', new Date().toLocaleString(), [qrInputText], 'doc');
+                  const thumb = await makeThumbnail300(img);
+                  await onSaveDocument({
+                    id: `doc-${Date.now()}`,
+                    folderId: activeFolderId,
+                    title: `QR_Note_${Date.now().toString().slice(-4)}`,
+                    kind: 'doc',
+                    scanMode: 'extract_text',
+                    pageCount: 1,
+                    sizeBytes: estimateDataUrlBytes(img),
+                    thumbDataUrl: thumb.thumbUrl,
+                    pages: [{ id: `pg-${Date.now()}`, pageIndex: 0, imageDataUrl: img, ocrText: qrInputText, width: thumb.width, height: thumb.height }],
+                    isLocked: false,
+                    starred: false,
+                    deletedAt: null,
+                    lastOpenedAt: Date.now(),
+                    createdAt: Date.now(),
+                  });
+                  onToast(language === 'id' ? 'Catatan QR disimpan!' : 'QR note saved to Vault!');
+                }}
+                className="min-h-[44px] px-5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                {language === 'id' ? 'Simpan ke Brankas' : 'Save to Vault'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PRINT */}
+        {toolId === 'util_print' && activeDoc && (
+          <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-5 space-y-4">
+            <div className="no-print space-y-3">
+              {renderDocPicker()}
+              <p className="text-xs text-zinc-500 dark:text-[#d6d6d5]">
+                {language === 'id'
+                  ? `Tata letak cetak disiapkan untuk kertas ${defaultPaperSize}.`
+                  : `Print sheet formatted for ${defaultPaperSize}.`}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="w-full min-h-[48px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium inline-flex items-center justify-center gap-2"
+              >
+                <Printer className="w-4 h-4" />
+                {language === 'id' ? `Cetak (${defaultPaperSize})` : `Print (${defaultPaperSize})`}
+              </button>
+            </div>
+            <div className="space-y-4">
+              {activeDoc.pages.map((p, idx) => (
+                <img
+                  key={p.id}
+                  src={p.imageDataUrl}
+                  alt={`${activeDoc.title} page ${idx + 1}`}
+                  className="w-full max-h-96 object-contain border border-zinc-200 dark:border-[#1d1d1d] mx-auto"
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

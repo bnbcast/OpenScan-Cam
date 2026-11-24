@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#000000"/>
+  <rect x="16" y="16" width="480" height="480" rx="98" stroke="#1D1D1D" stroke-width="4"/>
+  <!-- 4-corner scanner viewfinder brackets -->
+  <path d="M128 192V128H192M320 128H384V192M384 320V384H320M192 384H128V320" stroke="#A3CFFF" stroke-width="26" stroke-linecap="square" stroke-linejoin="miter"/>
+  <!-- Sharp document sheet -->
+  <path d="M180 168H296L332 204V344H180V168Z" fill="#0B0B0B" stroke="#F9F8F9" stroke-width="20" stroke-linejoin="miter"/>
+  <path d="M292 168V208H332" stroke="#F9F8F9" stroke-width="16" stroke-linejoin="miter"/>
+  <!-- Document scan lines & active ice-blue scan bar -->
+  <path d="M210 238H302" stroke="#A3CFFF" stroke-width="18" stroke-linecap="square"/>
+  <path d="M210 278H286" stroke="#EDEDED" stroke-width="14" stroke-linecap="square"/>
+  <path d="M210 310H262" stroke="#71717A" stroke-width="14" stroke-linecap="square"/>
+</svg>

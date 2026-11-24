@@ -1,0 +1,55 @@
+name: Android FOSS APK Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Build flavor (foss or play)'
+        required: true
+        default: 'foss'
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies & Typecheck
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          npm run lint
+          npm run build
+
+      - name: Sync Capacitor Android Project
+        env:
+          APP_FLAVOR: ${{ github.event.inputs.flavor || 'foss' }}
+        run: |
+          npx cap sync android || true
+          if [ -d android ]; then npx @capacitor/assets generate --android || true; fi
+
+      - name: Build Release APK
+        if: hashFiles('android/gradlew') != ''
+        working-directory: android
+        run: ./gradlew assembleRelease
+
+      - name: Upload APK Artifact
+        if: hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: openscan-${{ github.event.inputs.flavor || 'foss' }}-apk
+          path: android/app/build/outputs/apk/release/*.apk
