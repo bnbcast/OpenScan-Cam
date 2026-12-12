@@ -1810,6 +1810,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     return idL ? 'Sejajarkan halaman dengan bingkai' : 'Align the page in the frame';
   })();
 
+  // Default-camera layout: in capture view the viewfinder fills the whole
+  // screen and the HUD/controls float over it (translucent overlays); in
+  // inspector/batch views the chrome returns to normal flow.
+  const isCaptureView = !showBatchGrid && (activePage === null || activeIdx === null);
+  const paperBaseAR = defaultPaperSize === 'F4' ? 1.5349 : defaultPaperSize === 'Letter' ? 1.2941 : 1.4142;
+  const paperGuideAR = isLandscapeTarget ? paperBaseAR : 1 / paperBaseAR;
+
   return (
     <div
       role="dialog"
@@ -1820,7 +1827,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       {flashPulse && <div className="pointer-events-none fixed inset-0 z-50 bg-white/80" />}
 
       {/* Top Camera HUD */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-[#1d1d1d] bg-[#0b0b0b]">
+      <div
+        className={
+          isCaptureView
+            ? 'absolute inset-x-0 top-0 z-40 flex items-center justify-between gap-2 px-3 py-2 pt-[calc(0.5rem+env(safe-area-inset-top))] bg-gradient-to-b from-black/75 via-black/35 to-transparent'
+            : 'flex items-center justify-between gap-2 px-3 py-2 border-b border-[#1d1d1d] bg-[#0b0b0b]'
+        }
+      >
         <button
           type="button"
           onClick={() => {
@@ -1963,11 +1976,12 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
           <button
             type="button"
-            onClick={toggleCameraFacing}
-            className="min-h-[36px] px-2.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5]"
-            aria-label="Flip Camera"
+            onClick={triggerSampleCapture}
+            className="min-h-[36px] px-3 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#a3cfff] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+            aria-label={language === 'id' ? 'Contoh jepretan' : 'Sample capture'}
           >
-            <SwitchCamera className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5" />
+            {language === 'id' ? 'Sampel' : 'Sample'}
           </button>
         </div>
 
@@ -1986,36 +2000,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
         )}
       </div>
 
-      {/* Scan Mode Ribbon */}
-      <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 bg-[#0b0b0b] border-b border-[#1d1d1d]">
-        {SCAN_MODES.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => {
-              setMode(m.id);
-              // Pas Foto always wants the front camera; leaving it wants the
-              // rear camera back (ribbon switches previously kept stale facing).
-              const wantUser = m.id === 'pas_foto';
-              const wantFacing = wantUser ? 'user' : 'environment';
-              if (cameraFacing !== wantFacing) {
-                setCameraFacing(wantFacing);
-                if (cameraActive) void startCamera(wantFacing);
-              }
-            }}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 min-h-[34px] transition-colors ${
-              mode === m.id
-                ? 'bg-[#ededed] text-[#040404]'
-                : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5] hover:text-[#f9f8f9]'
-            }`}
-          >
-            {language === 'id' ? m.idLabel : m.en}
-          </button>
-        ))}
-      </div>
-
       {/* Main Viewfinder, Batch Grid Overview, or Page Inspector */}
-      <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-3 gap-2.5">
+      <div
+        className={
+          isCaptureView
+            ? 'flex-1 min-h-0 relative overflow-hidden'
+            : 'flex-1 overflow-y-auto flex flex-col items-center justify-center p-3 gap-2.5'
+        }
+      >
         {showBatchGrid ? (
           /* Batch Grid Overview Modal View */
           <div className="w-full max-w-2xl border border-[#1d1d1d] bg-[#0b0b0b] p-4 space-y-4">
@@ -2094,7 +2086,10 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             </div>
           </div>
         ) : activePage === null || activeIdx === null ? (
-          <div className="w-full max-w-md flex flex-col items-center gap-2.5">
+          <div className="absolute inset-0">
+            {/* Banners float over the preview under the HUD (capture view is
+                full-bleed; taps pass through except on the banners). */}
+            <div className="absolute inset-x-3 top-[calc(68px+env(safe-area-inset-top))] z-30 space-y-2 pointer-events-none [&>*]:pointer-events-auto">
             {/* Resume Unsaved Draft Banner */}
             {savedDraft && queue.length === 0 && (
               <div className="w-full border border-[#1d1d1d] bg-[#0b0b0b] px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -2110,7 +2105,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       setSavedDraft(null);
                       await setMeta('draft_scan_session', null);
                     }}
-                    className="px-2.5 py-1 rounded-full border border-[#1d1d1d] text-[11px] text-[#d6d6d5]"
+                    className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] text-[11px] text-[#d6d6d5]"
                   >
                     {language === 'id' ? 'Abaikan' : 'Dismiss'}
                   </button>
@@ -2195,7 +2190,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       setActiveIdx(0);
                       setSavedDraft(null);
                     }}
-                    className="px-3 py-1 rounded-full bg-[#ededed] text-[#040404] text-[11px] font-medium"
+                    className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#ededed] text-[#040404] text-[11px] font-medium"
                   >
                     {language === 'id' ? 'Pulihkan' : 'Resume'}
                   </button>
@@ -2225,14 +2220,17 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     setRetakeTargetIdx(null);
                     setActiveIdx(retakeTargetIdx);
                   }}
-                  className="text-[#d6d6d5] hover:text-[#f9f8f9]"
+                  className="min-h-[36px] px-3 inline-flex items-center text-[#d6d6d5] hover:text-[#f9f8f9]"
                 >
                   {language === 'id' ? 'Batal' : 'Cancel'}
                 </button>
               </div>
             )}
 
-            {/* Live Camera Stage */}
+            </div>
+
+            {/* Live Camera Stage — full-bleed like a stock camera viewfinder;
+                capture crops this exact box via stageBoxAR() (WYSIWYG). */}
             <div
               onClick={handleTapToFocus}
               onTouchStart={(e) => {
@@ -2255,17 +2253,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 pinchStartDistRef.current = null;
               }}
               ref={stageRef}
-              className={`relative overflow-hidden bg-[#0b0b0b] border ${
+              className={`absolute inset-0 overflow-hidden bg-[#0b0b0b] [container-type:size] ${
                 flashMode === 'fill'
-                  ? 'border-[6px] border-[#ffffff]'
+                  ? 'shadow-[inset_0_0_0_4px_#ffffff]'
                   : flashMode === 'led'
-                    ? 'border-[#a3cfff]'
-                    : 'border-[#1d1d1d]'
-              } flex items-center justify-center touch-none ${
-                isLandscapeTarget
-                  ? 'w-[min(100%,78dvh)] aspect-[16/9]'
-                  : 'w-[min(100%,35dvh)] aspect-[3/4]'
-              }`}
+                    ? 'shadow-[inset_0_0_0_2px_#a3cfff]'
+                    : ''
+              } flex items-center justify-center touch-none`}
             >
               {cameraActive ? (
                 <video
@@ -2355,20 +2349,10 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div
                     style={{
-                      aspectRatio:
-                        defaultPaperSize === 'F4'
-                          ? isLandscapeTarget
-                            ? '1.5349/1'
-                            : '1/1.5349'
-                          : defaultPaperSize === 'Letter'
-                            ? isLandscapeTarget
-                              ? '1.2941/1'
-                              : '1/1.2941'
-                            : isLandscapeTarget
-                              ? '1.4142/1'
-                              : '1/1.4142',
+                      aspectRatio: `${paperGuideAR}`,
+                      width: `min(92cqw, calc(88cqh * ${paperGuideAR}))`,
                     }}
-                    className="relative h-[90%] border-2 border-dashed border-white/35 flex items-end justify-center pb-1.5"
+                    className="relative border-2 border-dashed border-white/35 flex items-end justify-center pb-1.5"
                   >
                     <span className="px-1.5 py-0.5 bg-[#000000]/70 text-[10px] font-mono text-white/70">
                       {defaultPaperSize} ·{' '}
@@ -2392,8 +2376,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
               {mode === 'pas_foto' && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <div
-                    style={{ aspectRatio: pasSize === '3x4' || pasSize === 'mix' ? '3/4' : '2/3' }}
-                    className="relative h-[78%] max-w-[86%] border border-dashed border-[#a3cfff]/75 flex flex-col items-center justify-center"
+                    style={{
+                      aspectRatio: pasSize === '3x4' || pasSize === 'mix' ? '3/4' : '2/3',
+                      width: `min(86cqw, calc(78cqh * ${pasSize === '3x4' || pasSize === 'mix' ? 0.75 : 2 / 3}))`,
+                    }}
+                    className="relative border border-dashed border-[#a3cfff]/75 flex flex-col items-center justify-center"
                   >
                     <div className="w-24 h-32 rounded-full border border-[#a3cfff]/80 mb-2" />
                     <div className="w-32 h-10 border-t border-dashed border-[#a3cfff]/60" />
@@ -2471,7 +2458,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
               {/* Live Telemetry Top Overlay */}
               {cameraActive && (
-                <div className="pointer-events-none absolute top-2 left-2 right-2 flex items-center justify-between gap-2 text-[10px] font-mono">
+                <div className="pointer-events-none absolute top-[calc(64px+env(safe-area-inset-top))] left-2 right-2 flex items-center justify-between gap-2 text-[10px] font-mono">
                   <span
                     className={`px-2 py-0.5 bg-[#000000]/80 ${
                       telemetry?.lowLight || telemetry?.blurStatus === 'blurry'
@@ -2505,12 +2492,43 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
               )}
             </div>
 
+            {/* Default-camera bottom deck: mode ribbon, hint, zoom, page
+                mode, tray and shutter float over the full-bleed preview. */}
+            <div className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-10 pb-[env(safe-area-inset-bottom)]">
+            {/* Scan Mode Ribbon — above the shutter, like a stock camera */}
+            <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-2">
+        {SCAN_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            onClick={() => {
+              setMode(m.id);
+              // Pas Foto always wants the front camera; leaving it wants the
+              // rear camera back (ribbon switches previously kept stale facing).
+              const wantUser = m.id === 'pas_foto';
+              const wantFacing = wantUser ? 'user' : 'environment';
+              if (cameraFacing !== wantFacing) {
+                setCameraFacing(wantFacing);
+                if (cameraActive) void startCamera(wantFacing);
+              }
+            }}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 min-h-[34px] transition-colors ${
+              mode === m.id
+                ? 'bg-[#ededed] text-[#040404]'
+                : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5] hover:text-[#f9f8f9]'
+            }`}
+          >
+            {language === 'id' ? m.idLabel : m.en}
+          </button>
+        ))}
+      </div>
+
             {/* Coaching hint (one at a time, non-occluding, announced politely) */}
             {cameraActive && captureHint && (
               <div
                 role="status"
                 aria-live="polite"
-                className="w-full text-center text-sm font-medium text-[#f9f8f9] bg-[#0b0b0b] border border-[#1d1d1d] px-4 py-2"
+                className="mx-3 text-center text-sm font-medium text-[#f9f8f9] bg-[#000000]/75 border border-[#2a2a2a] rounded-full px-4 py-2"
               >
                 {captureHint}
               </div>
@@ -2518,8 +2536,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
             {/* Digital Zoom Bar */}
             {cameraActive && (
-              <div className="w-full flex items-center justify-between gap-2 px-3 py-1.5 bg-[#0b0b0b] border border-[#1d1d1d] text-[11px] font-mono">
-                <span className="inline-flex items-center gap-1 text-[#d6d6d5]">
+              <div className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-mono">
+                <span className="inline-flex items-center gap-1 text-[#d6d6d5] bg-[#000000]/70 rounded-full px-2.5 py-1.5">
                   <ZoomIn className="w-3.5 h-3.5" />
                   Zoom
                 </span>
@@ -2529,7 +2547,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       key={z}
                       type="button"
                       onClick={() => applyZoom(z)}
-                      className={`px-2.5 py-1 rounded-full text-[10px] tabular-nums ${
+                      className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs tabular-nums ${
                         Math.abs(zoomLevel - z) < 0.2
                           ? 'bg-[#ededed] text-[#040404]'
                           : 'border border-[#1d1d1d] text-[#d6d6d5]'
@@ -2543,14 +2561,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             )}
 
             {/* Single-Page vs Multi-Page Mode Switcher + Batch Grid Trigger */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-center gap-2 px-3">
               <button
                 type="button"
                 onClick={() => {
                   setPageMode('single');
                   persistHud({ scanPageMode: 'single' });
                 }}
-                className={`px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
+                className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap ${
                   pageMode === 'single'
                     ? 'bg-[#ededed] text-[#040404]'
                     : 'border border-[#1d1d1d] bg-[#0b0b0b] text-[#d6d6d5]'
@@ -2564,7 +2582,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                   setPageMode('multi');
                   persistHud({ scanPageMode: 'multi' });
                 }}
-                className={`px-4 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
+                className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap ${
                   pageMode === 'multi'
                     ? 'bg-[#ededed] text-[#040404]'
                     : 'border border-[#1d1d1d] bg-[#0b0b0b] text-[#d6d6d5]'
@@ -2577,7 +2595,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowBatchGrid(true)}
-                  className="px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#0b0b0b] text-xs text-[#a3cfff] inline-flex items-center gap-1"
+                  className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#0b0b0b] text-xs text-[#a3cfff] inline-flex items-center gap-1"
                   aria-label="Open Batch Grid"
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
@@ -2620,7 +2638,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => moveQueuePage(idx, -1)}
-                        className="p-0.5 text-[#d6d6d5] disabled:opacity-25 hover:text-[#f9f8f9]"
+                        className="min-h-[28px] min-w-[28px] flex items-center justify-center text-[#d6d6d5] disabled:opacity-25 hover:text-[#f9f8f9]"
                         aria-label="Move Left"
                       >
                         <ArrowLeft className="w-3 h-3" />
@@ -2630,7 +2648,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                         type="button"
                         disabled={idx === queue.length - 1}
                         onClick={() => moveQueuePage(idx, 1)}
-                        className="p-0.5 text-[#d6d6d5] disabled:opacity-25 hover:text-[#f9f8f9]"
+                        className="min-h-[28px] min-w-[28px] flex items-center justify-center text-[#d6d6d5] disabled:opacity-25 hover:text-[#f9f8f9]"
                         aria-label="Move Right"
                       >
                         <ArrowRight className="w-3 h-3" />
@@ -2639,7 +2657,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     <button
                       type="button"
                       onClick={() => removeQueuePage(idx)}
-                      className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-[#0b0b0b] border border-[#333333] text-[10px] flex items-center justify-center text-[#f9f8f9]"
+                      className="absolute -top-1.5 -right-1.5 h-7 w-7 rounded-full bg-[#0b0b0b] border border-[#333333] text-xs flex items-center justify-center text-[#f9f8f9]"
                       aria-label={`Remove Page ${idx + 1}`}
                     >
                       ×
@@ -2649,15 +2667,15 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
               </div>
             )}
 
-            {/* Tactile Shutter Bar — sticky so the shutter never scrolls away */}
-            <div className="sticky bottom-0 z-10 w-full flex items-center justify-between px-4 pt-2 pb-2 bg-[#000000]/95 border-t border-[#1d1d1d]">
+            {/* Tactile Shutter Bar — Gallery | Shutter | Flip, like a stock camera */}
+            <div className="w-full flex items-center justify-between px-4 pt-2 pb-2">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-[#0b0b0b] border border-[#1d1d1d] flex flex-col items-center justify-center px-4 text-[11px] text-[#d6d6d5]"
+                className="h-12 w-12 shrink-0 rounded-full bg-[#0b0b0b]/80 border border-[#3a3a3a] flex items-center justify-center text-[#f9f8f9] active:scale-95 transition-transform"
+                aria-label={language === 'id' ? 'Impor dari galeri' : 'Import from gallery'}
               >
-                <ImagePlus className="w-4 h-4 mb-0.5" />
-                {language === 'id' ? 'Galeri' : 'Gallery'}
+                <ImagePlus className="w-5 h-5" />
               </button>
 
               <button
@@ -2684,12 +2702,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
               <button
                 type="button"
-                onClick={triggerSampleCapture}
-                className="min-h-[48px] min-w-[48px] rounded-full bg-[#0b0b0b] border border-[#1d1d1d] flex flex-col items-center justify-center px-4 text-[11px] text-[#d6d6d5]"
+                onClick={toggleCameraFacing}
+                className="h-12 w-12 shrink-0 rounded-full bg-[#0b0b0b]/80 border border-[#3a3a3a] flex items-center justify-center text-[#f9f8f9] active:scale-95 transition-transform"
+                aria-label={language === 'id' ? 'Balik kamera' : 'Flip camera'}
               >
-                <Sparkles className="w-4 h-4 mb-0.5 text-[#a3cfff]" />
-                {language === 'id' ? 'Sampel' : 'Sample'}
+                <SwitchCamera className="w-5 h-5" />
               </button>
+            </div>
             </div>
 
             <input
