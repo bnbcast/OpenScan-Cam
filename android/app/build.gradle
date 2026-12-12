@@ -1,5 +1,16 @@
 apply plugin: 'com.android.application'
 
+// CI passes -PversionCode=<github.run_number> -PversionName=<tag without v>.
+// Local builds (no -P) fall back to defaults.
+def ciVersionCode = providers.gradleProperty('versionCode').getOrNull()?.trim()
+def ciVersionName = providers.gradleProperty('versionName').getOrNull()?.trim()
+def releaseVersionCode = ciVersionCode ? ciVersionCode.toInteger() : 1
+def releaseVersionName = ciVersionName ? ciVersionName : '0.1.0'
+if (releaseVersionCode <= 0) {
+    throw new GradleException("versionCode must be > 0, got: ${releaseVersionCode}")
+}
+logger.lifecycle("App version: ${releaseVersionName} (${releaseVersionCode})")
+
 android {
     namespace = "app.openscan"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +18,8 @@ android {
         applicationId "app.openscan"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode releaseVersionCode
+        versionName releaseVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
