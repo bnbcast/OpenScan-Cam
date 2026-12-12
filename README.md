@@ -87,14 +87,20 @@ npm ci
 npm run build:cap
 npx cap sync android
 # then open android/ in Android Studio, or build from CLI:
-cd android && ./gradlew assembleRelease   # set ANDROID_KEYSTORE_* env/secrets for signing
+cd android && ./gradlew assembleRelease   # unsigned locally; CI injects signing (below)
 ```
 
 One-time toolchain prerequisites: Node 22, JDK 21 (Android Studio bundles
 one), Android SDK platform 36 + build-tools 36. Signing: configure a release
 keystore (never commit it — `*.jks`/`keystore.properties` are git-ignored);
-CI (`.github/workflows/android-release.yml`) signs when the
-`ANDROID_KEYSTORE_*` secrets are present and fails loudly otherwise.
+CI (`.github/workflows/android-release.yml`, triggered by `v*.*.*` tags)
+signs via AGP injected-signing properties when **all four** secrets are set:
+`ANDROID_KEYSTORE_BASE64` (single-line base64 of the keystore),
+`ANDROID_KEYSTORE_PASSWORD` (store password), `ANDROID_KEY_ALIAS` (key
+alias), and `ANDROID_KEY_PASSWORD` (key password). If any is missing, CI
+falls back to a per-run **ephemeral** keystore so the APK is installable,
+but such APKs cannot be updated in place — configure the secrets for
+stable signing before distributing updates.
 Before a Play Store release, change `appId` in `capacitor.config.ts` to a
 reverse-domain you control (it is immutable after first publish), and
 complete Play's Data Safety / camera prominent-disclosure requirements:
