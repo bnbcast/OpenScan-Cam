@@ -95,6 +95,14 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
+      - name: Stage release asset
+        if: github.ref_type == 'tag'
+        run: |
+          mkdir -p release-assets
+          APK="$(ls android/app/build/outputs/apk/release/*.apk | head -1)"
+          cp "$APK" "release-assets/openscan-${GITHUB_REF_NAME}.apk"
+          ls -lh release-assets/
+
       - name: Publish GitHub release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
@@ -109,5 +117,5 @@ jobs:
             **Signing:** signed in CI. If no `ANDROID_KEYSTORE_*` secrets are configured this uses a per-run ephemeral keystore — installable, but a later release will need an uninstall/reinstall to update. Configure the secrets for stable update signing.
 
             Known limitations: real-device camera behaviour varies by handset; please report issues with device model + Android version.
-          files: android/app/build/outputs/apk/release/*.apk
+          files: release-assets/*.apk
           fail_on_unmatched_files: true
