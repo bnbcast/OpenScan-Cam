@@ -31,6 +31,7 @@ import {
   saveDocument,
   saveFolder,
   saveSignature,
+  deleteSignature,
   seedInitialWorkspaceIfEmpty,
   setMeta,
   softDeleteDocument,
@@ -124,17 +125,57 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const [savedSettings, savedAccount] = await Promise.all([
-        getMeta<AppSettings>('settings', DEFAULT_SETTINGS),
-        getMeta<AccountState>('account', DEFAULT_ACCOUNT),
-      ]);
-      const mergedSettings = { ...DEFAULT_SETTINGS, ...savedSettings };
-      setSettings(mergedSettings);
-      setAccount(savedAccount);
-      setUnlocked(!mergedSettings.appLockEnabled);
-      await seedInitialWorkspaceIfEmpty();
-      await reloadVault();
-      setHydrated(true);
+      try {
+        const [savedSettings, savedAccount] = await Promise.all([
+          getMeta<AppSettings>('settings', DEFAULT_SETTINGS),
+          getMeta<AccountState>('account', DEFAULT_ACCOUNT),
+        ]);
+        // Sanitize merged settings: corrupt/wrong-typed persisted values must
+        // never white-screen the app or permanently lock the user out.
+        const s: AppSettings = {
+          ...DEFAULT_SETTINGS,
+          ...(savedSettings && typeof savedSettings === 'object' ? savedSettings : {}),
+        };
+        if (!['eco', 'balanced', 'hd'].includes(s.scanQuality)) s.scanQuality = 'balanced';
+        if (!['en', 'id'].includes(s.language)) s.language = 'en';
+        if (!['light', 'dark'].includes(s.theme)) s.theme = 'dark';
+        if (!['auto', 'horizontal', 'vertical'].includes(s.scanOrientation)) s.scanOrientation = 'auto';
+        if (!['original', 'magic', 'whiteboard', 'grayscale', 'bw_ink'].includes(s.defaultFilter))
+          s.defaultFilter = 'magic';
+        if (!['single', 'multi'].includes(s.scanPageMode)) s.scanPageMode = 'single';
+        if (!['A4', 'F4', 'Letter'].includes(s.defaultPaperSize)) s.defaultPaperSize = 'A4';
+        if (!['foss', 'play'].includes(s.buildFlavor)) s.buildFlavor = 'foss';
+        if (!Array.isArray(s.widgetShortcuts)) s.widgetShortcuts = [...DEFAULT_SETTINGS.widgetShortcuts];
+        if (typeof s.appLockEnabled !== 'boolean') s.appLockEnabled = false;
+        if (typeof s.appPin !== 'string' || !/^\d{4,6}$/.test(s.appPin)) {
+          // Invalid/corrupt PIN would lock the user out forever (the pad caps
+          // entry at 6 digits and compares exactly). Reset to a disabled lock;
+          // the user re-enables it deliberately from Account.
+          s.appPin = '1234';
+          s.appLockEnabled = false;
+        }
+        const a: AccountState = {
+          ...DEFAULT_ACCOUNT,
+          ...(savedAccount && typeof savedAccount === 'object' ? savedAccount : {}),
+        };
+        if (!Array.isArray(a.ledger)) a.ledger = [];
+        if (!Array.isArray(a.feedbackLog)) a.feedbackLog = [];
+        if (!Array.isArray(a.completedTaskIds)) a.completedTaskIds = [];
+        if (typeof a.saldo !== 'number' || !Number.isFinite(a.saldo)) a.saldo = 0;
+        setSettings(s);
+        setAccount(a);
+        setUnlocked(!s.appLockEnabled);
+        await seedInitialWorkspaceIfEmpty();
+        await reloadVault();
+      } catch {
+        // Storage unavailable/corrupt must never strand the user on the
+        // splash screen: fall through with in-memory defaults.
+        setSettings(DEFAULT_SETTINGS);
+        setAccount(DEFAULT_ACCOUNT);
+        setUnlocked(true);
+      } finally {
+        setHydrated(true);
+      }
     })();
   }, [reloadVault]);
 
@@ -144,12 +185,20 @@ export default function App() {
 
   const handleUpdateSettings = async (next: AppSettings) => {
     setSettings(next);
-    await setMeta('settings', next);
+    try {
+      await setMeta('settings', next);
+    } catch {
+      pushToast('Failed to save settings (storage unavailable).', 'error');
+    }
   };
 
   const handleUpdateAccount = async (next: AccountState) => {
     setAccount(next);
-    await setMeta('account', next);
+    try {
+      await setMeta('account', next);
+    } catch {
+      pushToast('Failed to save account (storage unavailable).', 'error');
+    }
   };
 
   const handleSaveDocument = async (doc: DocumentItem) => {
@@ -185,6 +234,25 @@ export default function App() {
   };
 
   const handleLaunchTool = (toolId: ToolId, doc: DocumentItem | null = null) => {
+    // Guard: scan_* tools belong to the scanner, never the tool workspace
+    // (which has no branch for them and would render a blank modal).
+    const scanModeForTool: Partial<Record<ToolId, ScanModeId>> = {
+      scan_document: 'document',
+      scan_id_card: 'id_card',
+      scan_extract_text: 'extract_text',
+      scan_pas_foto: 'pas_foto',
+      scan_rumus: 'rumus',
+      scan_translate: 'translate',
+      scan_buku: 'buku',
+      scan_slide: 'slide',
+      scan_papan_tulis: 'papan_tulis',
+      scan_stempel_waktu: 'stempel_waktu',
+    };
+    const scanMode = scanModeForTool[toolId];
+    if (scanMode) {
+      handleOpenScanner(scanMode);
+      return;
+    }
     setToolDoc(doc);
     setActiveToolId(toolId);
   };
@@ -433,6 +501,7 @@ export default function App() {
               pushToast(settings.language === 'id' ? 'Sampah dikosongkan.' : 'Trash emptied.');
             }}
             onLaunchTool={(t) => handleLaunchTool(t)}
+            onOpenScanner={handleOpenScanner}
           />
         )}
 
@@ -495,6 +564,7 @@ export default function App() {
 
       {/* Modals & Workspaces */}
       <GlobalSearchModal
+        key={searchOpen ? 'search-open' : 'search-closed'}
         isOpen={searchOpen}
         onClose={() => setSearchOpen(false)}
         language={settings.language}
@@ -527,6 +597,7 @@ export default function App() {
       />
 
       <ScannerStudioModal
+        key={scannerOpen ? `scanner-open-${scannerMode}` : 'scanner-closed'}
         isOpen={scannerOpen}
         initialMode={scannerMode}
         language={settings.language}
@@ -539,6 +610,7 @@ export default function App() {
       />
 
       <DocumentViewerModal
+        key={viewerDoc?.id ?? 'viewer-closed'}
         doc={viewerDoc}
         folders={folders}
         language={settings.language}
@@ -554,6 +626,7 @@ export default function App() {
       />
 
       <ToolWorkspaceModal
+        key={`tools-${activeToolId ?? 'closed'}-${toolDoc?.id ?? 'none'}`}
         toolId={activeToolId}
         initialDoc={toolDoc}
         documents={documents}
@@ -566,6 +639,10 @@ export default function App() {
         onUpdateDocument={handleUpdateDocument}
         onSaveSignature={async (sig) => {
           await saveSignature(sig);
+          await reloadVault();
+        }}
+        onDeleteSignature={async (id) => {
+          await deleteSignature(id);
           await reloadVault();
         }}
         onToast={(m) => pushToast(m, 'success')}

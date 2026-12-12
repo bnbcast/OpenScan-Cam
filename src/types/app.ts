@@ -157,8 +157,6 @@ export interface AppSettings {
   autoCaptureSteady: boolean;
   autoCrop: boolean;
   autoCopyOcr: boolean;
-  exportFormat: 'pdf' | 'jpg' | 'png';
-  jpegQuality: number;
   wifiOnlySync: boolean;
   autoSync: boolean;
   appLockEnabled: boolean;

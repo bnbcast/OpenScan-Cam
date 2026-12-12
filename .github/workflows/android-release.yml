@@ -5,11 +5,6 @@ on:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
-    inputs:
-      flavor:
-        description: 'Build flavor (foss or play)'
-        required: true
-        default: 'foss'
 
 jobs:
   build-android:
@@ -22,34 +17,55 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
       - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
+          cache: 'gradle'
 
-      - name: Install dependencies & Typecheck
+      - name: Setup Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Install dependencies, typecheck, test
         run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+          npm ci
           npm run lint
-          npm run build
+          npm test
+          npm run build:cap
 
-      - name: Sync Capacitor Android Project
-        env:
-          APP_FLAVOR: ${{ github.event.inputs.flavor || 'foss' }}
+      - name: Sync Capacitor Android project
         run: |
-          npx cap sync android || true
-          if [ -d android ]; then npx @capacitor/assets generate --android || true; fi
+          test -d android || (echo "::error::android/ project missing - run 'npx cap add android' and commit it" && exit 1)
+          npx cap sync android
+          chmod +x android/gradlew
+          test -x android/gradlew
 
       - name: Build Release APK
-        if: hashFiles('android/gradlew') != ''
         working-directory: android
-        run: ./gradlew assembleRelease
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ARGS=""
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            ARGS="-Pandroid.injected.signing.store.file=$RUNNER_TEMP/release.keystore -Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD -Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS -Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD"
+            echo "Signing with release keystore."
+          else
+            echo "::warning::No signing secrets configured - assembling UNSIGNED apk (not installable). Add ANDROID_KEYSTORE_* secrets for a signed release."
+          fi
+          ./gradlew assembleRelease $ARGS
 
-      - name: Upload APK Artifact
-        if: hashFiles('android/app/build/outputs/apk/release/*.apk') != ''
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: openscan-${{ github.event.inputs.flavor || 'foss' }}-apk
+          name: openscan-apk
           path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

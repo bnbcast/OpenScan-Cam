@@ -5,12 +5,20 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  // Capacitor (native) builds bundle assets into the APK and serve them from
+  // the app origin: a service worker there only risks stale precache across
+  // APK updates and bridge-injection issues, so it is OFF for that flavor.
+  // The web/PWA build keeps the full Workbox precache (fonts self-hosted).
+  const isCapacitor = mode === 'capacitor';
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
+      ...(isCapacitor
+        ? []
+        : [
+            VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
           'favicon.ico',
@@ -57,42 +65,19 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
+          // Fonts are self-hosted in public/fonts and precached via the glob
+          // above, so no runtime font caching (and no network dependency).
+          // Explicit navigation fallback (robust vs plugin default changes);
+          // denylist keeps /landing deep links server-routable in dev hosts
+          // that serve index.html for all paths anyway (SPA fallback).
+          navigateFallback: 'index.html',
         },
         devOptions: {
           enabled: true,
           type: 'module',
         },
-      }),
+            }),
+          ]),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

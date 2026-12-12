@@ -108,6 +108,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     );
     await onUpdateDoc({
       ...doc,
+      // Flattened annotations change page pixels: any stored PDF is stale.
+      pdfBase64: undefined,
       pages: updatedPages,
       thumbDataUrl: nextThumb,
       sizeBytes: updatedPages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
@@ -126,18 +128,26 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   };
 
   const handleExportPdf = async () => {
+    const downloadFromPages = async () => {
+      const { pdfBytes } = await createPdfFromImages(
+        doc.pages.map((p) => p.imageDataUrl),
+        defaultPaperSize,
+        0.88,
+        doc.title
+      );
+      triggerBlobDownload(new Blob([pdfBytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+    };
     try {
       if (doc.pdfBase64) {
-        const bytes = base64ToUint8(doc.pdfBase64);
-        triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+        try {
+          const bytes = base64ToUint8(doc.pdfBase64);
+          triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+        } catch {
+          // Corrupt stored PDF: regenerate from pages instead of failing.
+          await downloadFromPages();
+        }
       } else {
-        const { pdfBytes } = await createPdfFromImages(
-          doc.pages.map((p) => p.imageDataUrl),
-          defaultPaperSize,
-          0.84,
-          doc.title
-        );
-        triggerBlobDownload(new Blob([pdfBytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+        await downloadFromPages();
       }
       onToast(language === 'id' ? 'PDF berhasil diekspor.' : 'PDF exported.');
     } catch {
@@ -153,16 +163,22 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     onToast(language === 'id' ? 'Gambar panjang disimpan.' : 'Long image saved.');
   };
 
-  const handleExportSingleImage = async (ext: 'jpg' | 'png') => {
+  const handleExportSingleImage = async () => {
     if (!currentPage) return;
     const res = await fetch(currentPage.imageDataUrl);
     const blob = await res.blob();
+    // Extension follows the actual bytes, never a hardcoded guess.
+    const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
     triggerBlobDownload(blob, `${safeFileName(doc.title)}_p${activePage + 1}.${ext}`);
     onToast(`${ext.toUpperCase()} downloaded.`);
   };
 
   const handleCopyOcr = async () => {
-    const text = doc.pages.map((p) => p.ocrText).filter(Boolean).join('\n\n');
+    // Copy what the user sees: the edited draft for the active page.
+    const text = doc.pages
+      .map((p, idx) => (idx === activePage ? ocrDraft || p.ocrText : p.ocrText))
+      .filter(Boolean)
+      .join('\n\n');
     if (!text) return;
     await navigator.clipboard?.writeText(text);
     onToast(language === 'id' ? 'Teks disalin ke clipboard.' : 'Text copied to clipboard.');
@@ -260,8 +276,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
+            disabled={isGateBlocked}
+            onClick={handleExportPdf}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616] disabled:opacity-40 disabled:pointer-events-none"
             aria-label="Print"
           >
             <Printer className="w-4 h-4" />
@@ -552,8 +569,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                       className="pointer-events-none absolute inset-2 w-[calc(100%-1rem)] h-[calc(100%-1rem)]"
                     >
                       {[...activeAnnotations, ...(drawingStroke ? [drawingStroke] : [])].map((ann) => {
-                        if ((ann.kind === 'highlighter' || ann.kind === 'pen') && ann.points && ann.points.length > 1) {
-                          const d = ann.points
+                        if ((ann.kind === 'highlighter' || ann.kind === 'pen') && ann.points && ann.points.length >= 1) {
+                          const d = (ann.points.length === 1 ? [ann.points[0], ann.points[0]] : ann.points)
                             .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`)
                             .join(' ');
                           return (
@@ -594,6 +611,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         type="button"
                         onClick={() => {
                           setActivePage(idx);
+                          setDrawingStroke(null);
+                          setOcrDraft(pg.ocrText || '');
                           if (viewMode === 'annotate') {
                             setDraftAnnotations(pg.annotations ? [...pg.annotations] : []);
                           }
@@ -607,7 +626,9 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                         <img
                           src={pg.imageDataUrl}
                           alt={`Page ${idx + 1}`}
-                          className="h-14 w-11 object-cover"
+                          loading="lazy"
+                          decoding="async"
+                          className="h-14 w-11 object-contain bg-white"
                         />
                         <span className="block text-[10px] font-mono text-center mt-0.5 text-zinc-600 dark:text-[#d6d6d5]">
                           {idx + 1}
@@ -669,7 +690,7 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => handleExportSingleImage('jpg')}
+                onClick={() => handleExportSingleImage()}
                 className="min-h-[42px] px-3.5 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-[#040404] dark:text-[#f9f8f9] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <ImageIcon className="w-4 h-4" />

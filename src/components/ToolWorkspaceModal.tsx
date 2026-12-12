@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -25,6 +25,7 @@ import {
   generateSampleCanvasImage,
   loadImageElement,
   makeThumbnail300,
+  normalizeImageBlobToDataUrl,
   removeSignOrWatermarkFilter,
   restorePictureFilter,
   scaleAndFilterImage,
@@ -33,6 +34,7 @@ import {
 import { decodeQrFromImageUrl, decodeQrFromVideoFrame } from '../services/offlineSmartEngine';
 import {
   addProtectedCoverMetadata,
+  createPdfFromImages,
   exportAsExcelCsv,
   exportAsPptHtmlSlides,
   exportAsWordRtf,
@@ -62,6 +64,7 @@ interface ToolWorkspaceModalProps {
   onSaveDocument: (doc: DocumentItem) => Promise<void>;
   onUpdateDocument: (doc: DocumentItem) => Promise<void>;
   onSaveSignature: (sig: SignatureAsset) => Promise<void>;
+  onDeleteSignature?: (id: string) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -77,6 +80,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
   onSaveDocument,
   onUpdateDocument,
   onSaveSignature,
+  onDeleteSignature,
   onToast,
 }) => {
   const [selectedDocId, setSelectedDocId] = useState<string>(initialDoc?.id || documents[0]?.id || '');
@@ -88,7 +92,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
   const [compressQuality, setCompressQuality] = useState(60);
   const [compressPreviewUrl, setCompressPreviewUrl] = useState<string | null>(null);
   const [compressBytes, setCompressBytes] = useState<number>(0);
-  const [lockPin, setLockPin] = useState('1234');
+  const [lockPin, setLockPin] = useState(''); // no pre-filled known PIN: user must choose one (min 4 chars enforced by the Lock button)
   const [removeThreshold, setRemoveThreshold] = useState(155);
   const [restoreSharpen, setRestoreSharpen] = useState(0.45);
   const [restoreLift, setRestoreLift] = useState(14);
@@ -102,6 +106,8 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
   const [isDrawingSig, setIsDrawingSig] = useState(false);
 
   const patchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const patchGenRef = useRef(0);
+  const [patchReady, setPatchReady] = useState(false);
   const [isPatching, setIsPatching] = useState(false);
 
   const [countCamImg, setCountCamImg] = useState<string>('');
@@ -112,6 +118,17 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
   const [qrInputText, setQrInputText] = useState('https://github.com');
   const qrVideoRef = useRef<HTMLVideoElement | null>(null);
   const qrStreamRef = useRef<MediaStream | null>(null);
+  const qrGenRef = useRef(0);
+  // Callback ref: attaches the stream whenever the <video> (re)mounts. The
+  // old imperative assign ran before the conditional video existed, so the
+  // QR camera showed black forever while the stream ran unseen.
+  const attachQrVideoRef = useCallback((el: HTMLVideoElement | null) => {
+    qrVideoRef.current = el;
+    if (el && qrStreamRef.current && el.srcObject !== qrStreamRef.current) {
+      el.srcObject = qrStreamRef.current;
+      el.play().catch(() => {});
+    }
+  }, []);
 
   const [sortPagesOrder, setSortPagesOrder] = useState<DocumentItem['pages']>([]);
 
@@ -129,9 +146,10 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
     if (toolId === 'util_countcam') {
       const sample = generateSampleCanvasImage('CountCam Sample', '', [], 'countcam');
       setCountCamImg(sample);
-      detectCountCamPoints(sample).then(setCountPoints);
+      detectCountCamPoints(sample).then(setCountPoints).catch(() => {});
     }
     return () => {
+      qrGenRef.current++; // invalidate any pending getUserMedia start
       if (qrStreamRef.current) {
         qrStreamRef.current.getTracks().forEach((t) => t.stop());
         qrStreamRef.current = null;
@@ -149,15 +167,40 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
   }, [activeDoc, toolId]);
 
   useEffect(() => {
-    if (toolId === 'edit_smart_delete' && activeDoc?.pages[0] && patchCanvasRef.current) {
-      loadImageElement(activeDoc.pages[0].imageDataUrl).then((img) => {
-        const c = patchCanvasRef.current;
-        if (!c) return;
-        c.width = Math.min(720, img.naturalWidth);
-        c.height = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * c.width);
-        c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
-      });
+    if (toolId !== 'edit_smart_delete' || !activeDoc?.pages[0]) {
+      setPatchReady(false);
+      return;
     }
+    const gen = ++patchGenRef.current;
+    setPatchReady(false);
+    const srcPage = activeDoc.pages[0];
+    loadImageElement(srcPage.imageDataUrl)
+      .then((img) => {
+        if (gen !== patchGenRef.current) {
+          (img as unknown as ImageBitmap).close?.();
+          return; // stale load for a previous doc
+        }
+        const c = patchCanvasRef.current;
+        if (!c) {
+          (img as unknown as ImageBitmap).close?.();
+          return;
+        }
+        // Full resolution (old 720px cap destroyed scan resolution), but
+        // capped at 2560px long side like the rest of the pipeline so a
+        // legacy 48MP import cannot OOM the WebView canvas.
+        const capScale = Math.min(1, 2560 / Math.max(img.naturalWidth, img.naturalHeight));
+        c.width = Math.max(1, Math.round(img.naturalWidth * capScale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * capScale));
+        c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+        (img as unknown as ImageBitmap).close?.();
+        setPatchReady(true);
+      })
+      .catch(() => {
+        if (gen === patchGenRef.current) setPatchReady(false);
+      });
+    return () => {
+      patchGenRef.current++;
+    };
   }, [toolId, activeDoc]);
 
   useEffect(() => {
@@ -166,8 +209,10 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
       loadImageElement(activeDoc.pages[0].imageDataUrl).then((img) => {
         const canvas = document.createElement('canvas');
         const scale = compressQuality < 55 ? 0.65 : compressQuality < 75 ? 0.82 : 1;
-        canvas.width = Math.max(200, Math.round(img.naturalWidth * scale));
-        canvas.height = Math.max(200, Math.round(img.naturalHeight * scale));
+        // Single common scale: independent per-axis floors stretched
+        // narrow/tall pages (aspect distortion).
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
         canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
         const url = canvas.toDataURL('image/jpeg', qLevel);
         setCompressPreviewUrl(url);
@@ -180,19 +225,29 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
 
   const handleFileImportInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
+    e.target.value = ''; // allow re-picking the same files later
     if (files.length === 0) return;
 
     if (toolId === 'import_image') {
       const imageUrls: string[] = [];
+      const successNames: string[] = []; // aligned with imageUrls (partial failures must not shift names)
       for (const f of files) {
-        const url = await new Promise<string>((res) => {
-          const r = new FileReader();
-          r.onload = () => res(String(r.result));
-          r.readAsDataURL(f);
-        });
-        const scaled = await scaleAndFilterImage(url, 'original', 'balanced');
-        imageUrls.push(scaled.dataUrl);
+        try {
+          // EXIF-normalize once at ingest (same authority as the scanner),
+          // instead of trusting browser drawImage orientation behaviour.
+          const normalized = await normalizeImageBlobToDataUrl(f);
+          const scaled = await scaleAndFilterImage(normalized, 'original', 'balanced');
+          imageUrls.push(scaled.dataUrl);
+          successNames.push(f.name);
+        } catch {
+          onToast(
+            language === 'id'
+              ? `Gagal membuka ${f.name}.`
+              : `Could not open ${f.name}.`,
+          );
+        }
       }
+      if (!imageUrls.length) return;
       const firstThumb = await makeThumbnail300(imageUrls[0]);
       const pages = await Promise.all(
         imageUrls.map(async (u, idx) => {
@@ -201,7 +256,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             id: `pg-${Date.now()}-${idx}`,
             pageIndex: idx,
             imageDataUrl: u,
-            ocrText: files[idx]?.name || '',
+            ocrText: successNames[idx] || '',
             width: m.width,
             height: m.height,
           };
@@ -210,7 +265,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
       await onSaveDocument({
         id: `doc-${Date.now()}`,
         folderId: activeFolderId,
-        title: files[0].name.replace(/\.[^.]+$/, '') || 'Imported_Images',
+        title: successNames[0].replace(/\.[^.]+$/, '') || 'Imported_Images',
         kind: 'image',
         scanMode: 'import',
         pageCount: pages.length,
@@ -223,7 +278,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
         lastOpenedAt: Date.now(),
         createdAt: Date.now(),
       });
-      onToast(language === 'id' ? `${files.length} gambar diimpor.` : `${files.length} image(s) imported.`);
+      onToast(language === 'id' ? `${imageUrls.length} gambar diimpor.` : `${imageUrls.length} image(s) imported.`);
       onClose();
       return;
     }
@@ -296,9 +351,11 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const { x, y } = getCanvasPoint(canvas, clientX, clientY);
-    const r = 14;
-    const sx = Math.max(0, Math.round(x - r * 2));
-    const sy = Math.max(0, Math.round(y - r * 2));
+    // Brush radius scales with the (now full-resolution) canvas so the
+    // touch feel stays constant regardless of page size.
+    const r = Math.max(6, Math.round(14 * (canvas.width / 720)));
+    const sx = Math.min(canvas.width - 1, Math.max(0, Math.round(x - r * 2)));
+    const sy = Math.min(canvas.height - 1, Math.max(0, Math.round(y - r * 2)));
     const sample = ctx.getImageData(sx, sy, 1, 1).data;
     ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`;
     ctx.beginPath();
@@ -316,6 +373,18 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
         onChange={(e) => {
           setSelectedDocId(e.target.value);
           setProcessedPreview(null);
+          // Per-tool draft state must not leak across documents (annotate
+          // strokes / split selection / lock PIN from doc A applied to B).
+          setAnnList([]);
+          setAnnStroke(null);
+          setSplitSelectedPages([0]);
+          setLockPin('');
+          patchGenRef.current++;
+          setPatchReady(false);
+          if (patchCanvasRef.current) {
+            patchCanvasRef.current.width = 1;
+            patchCanvasRef.current.height = 1;
+          }
         }}
         className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2.5 text-sm text-[#040404] dark:text-[#f9f8f9]"
       >
@@ -336,6 +405,9 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
     );
     await onSaveDocument({
       ...activeDoc,
+      // Edited pages invalidate any stored PDF (it contains pre-edit pages;
+      // merge/export would otherwise silently resurrect the old content).
+      pdfBase64: undefined,
       id: `doc-${Date.now()}`,
       title: `${activeDoc.title}_${suffix}`,
       thumbDataUrl: thumb.thumbUrl,
@@ -448,10 +520,12 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
               <img src={activeDoc.pages[0].imageDataUrl} alt="Annotate" className="w-full h-auto block pointer-events-none" />
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 w-full h-full">
                 {[...annList, ...(annStroke ? [annStroke] : [])].map((ann) =>
-                  ann.points && ann.points.length > 1 ? (
+                  ann.points && ann.points.length >= 1 ? (
                     <path
                       key={ann.id}
-                      d={ann.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`).join(' ')}
+                      d={(ann.points.length === 1 ? [ann.points[0], ann.points[0]] : ann.points)
+                        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x * 100} ${p.y * 100}`)
+                        .join(' ')}
                       fill="none"
                       stroke={ann.color}
                       strokeOpacity={0.42}
@@ -509,6 +583,8 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   const p = getCanvasPoint(c, e.clientX, e.clientY);
                   ctx.beginPath();
                   ctx.moveTo(p.x, p.y);
+                  ctx.lineTo(p.x, p.y);
+                  ctx.stroke(); // zero-length stroke with round cap paints a dot on tap
                 }}
                 onPointerMove={(e) => {
                   if (!isDrawingSig || !sigCanvasRef.current) return;
@@ -525,6 +601,14 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 onClick={async () => {
                   const c = sigCanvasRef.current;
                   if (!c) return;
+                  // Empty-pad guard: a blank transparent PNG must never be
+                  // persisted as a reusable signature (and cannot be deleted).
+                  const alpha = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data;
+                  const hasInk = alpha ? alpha.some((_, i) => i % 4 === 3 && alpha[i] > 0) : false;
+                  if (!hasInk) {
+                    onToast(language === 'id' ? 'Gambar dulu tanda tanganmu.' : 'Draw your signature first.');
+                    return;
+                  }
                   const dataUrl = c.toDataURL('image/png');
                   await onSaveSignature({
                     id: `sig-${Date.now()}`,
@@ -548,18 +632,35 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   {signatures.map((sig) => (
-                    <button
+                    <div
                       key={sig.id}
-                      type="button"
-                      onClick={async () => {
-                        const stamped = await applySignatureOverlay(activeDoc.pages[0].imageDataUrl, sig.dataUrl);
-                        await saveModifiedFirstPage(stamped, 'signed');
-                      }}
-                      className="border border-zinc-200 dark:border-[#1d1d1d] bg-white p-2.5 hover:border-[#040404] dark:hover:border-[#a3cfff]"
+                      className="relative border border-zinc-200 dark:border-[#1d1d1d] bg-white hover:border-[#040404] dark:hover:border-[#a3cfff]"
                     >
-                      <img src={sig.dataUrl} alt={sig.label} className="h-14 mx-auto object-contain" />
-                      <span className="block text-[11px] text-zinc-600 mt-1">{sig.label}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const stamped = await applySignatureOverlay(activeDoc.pages[0].imageDataUrl, sig.dataUrl);
+                          await saveModifiedFirstPage(stamped, 'signed');
+                        }}
+                        className="w-full p-2.5"
+                      >
+                        <img src={sig.dataUrl} alt={sig.label} className="h-14 mx-auto object-contain" />
+                        <span className="block text-[11px] text-zinc-600 mt-1">{sig.label}</span>
+                      </button>
+                      {onDeleteSignature && (
+                        <button
+                          type="button"
+                          aria-label={`${language === 'id' ? 'Hapus' : 'Delete'} ${sig.label}`}
+                          onClick={async () => {
+                            await onDeleteSignature(sig.id);
+                            onToast(language === 'id' ? 'Tanda tangan dihapus.' : 'Signature deleted.');
+                          }}
+                          className="absolute top-1 right-1 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -575,7 +676,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
               <label className="text-xs font-medium text-zinc-600 dark:text-[#d6d6d5]">Watermark Text</label>
               <input
                 value={watermarkText}
-                onChange={(e) => setWatermarkText(e.target.value)}
+                onChange={(e) => { setProcessedPreview(null); setWatermarkText(e.target.value); }}
                 className="w-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2 text-sm"
               />
               <div className="flex items-center justify-between text-xs">
@@ -584,7 +685,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   <input
                     type="checkbox"
                     checked={watermarkTiled}
-                    onChange={(e) => setWatermarkTiled(e.target.checked)}
+                    onChange={(e) => { setProcessedPreview(null); setWatermarkTiled(e.target.checked); }}
                     className="accent-[#040404] dark:accent-[#a3cfff]"
                   />
                   {language === 'id' ? 'Pola Ubin' : 'Tiled'}
@@ -595,7 +696,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 min={10}
                 max={75}
                 value={Math.round(watermarkOpacity * 100)}
-                onChange={(e) => setWatermarkOpacity(Number(e.target.value) / 100)}
+                onChange={(e) => { setProcessedPreview(null); setWatermarkOpacity(Number(e.target.value) / 100); }}
                 className="w-full accent-[#040404] dark:accent-[#a3cfff]"
               />
             </div>
@@ -652,6 +753,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             <canvas
               ref={patchCanvasRef}
               onPointerDown={(e) => {
+                if (!patchReady) return;
                 setIsPatching(true);
                 applyPatchAt(e.clientX, e.clientY);
               }}
@@ -663,11 +765,12 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             />
             <button
               type="button"
+              disabled={!patchReady}
               onClick={async () => {
-                if (!patchCanvasRef.current) return;
+                if (!patchCanvasRef.current || !patchReady) return;
                 await saveModifiedFirstPage(patchCanvasRef.current.toDataURL('image/jpeg', 0.86), 'healed');
               }}
-              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+              className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium disabled:opacity-40 disabled:pointer-events-none"
             >
               {language === 'id' ? 'Simpan Hasil Hapus Cerdas' : 'Save Patched Document'}
             </button>
@@ -688,7 +791,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   min={100}
                   max={220}
                   value={removeThreshold}
-                  onChange={(e) => setRemoveThreshold(Number(e.target.value))}
+                  onChange={(e) => { setProcessedPreview(null); setRemoveThreshold(Number(e.target.value)); }}
                   className="w-full mt-1 accent-[#040404] dark:accent-[#a3cfff]"
                 />
               </div>
@@ -702,7 +805,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   min={0}
                   max={90}
                   value={Math.round(restoreSharpen * 100)}
-                  onChange={(e) => setRestoreSharpen(Number(e.target.value) / 100)}
+                  onChange={(e) => { setProcessedPreview(null); setRestoreSharpen(Number(e.target.value) / 100); }}
                   className="w-full accent-[#040404] dark:accent-[#a3cfff]"
                 />
                 <label className="text-xs font-medium block">
@@ -713,7 +816,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   min={0}
                   max={40}
                   value={restoreLift}
-                  onChange={(e) => setRestoreLift(Number(e.target.value))}
+                  onChange={(e) => { setProcessedPreview(null); setRestoreLift(Number(e.target.value)); }}
                   className="w-full accent-[#040404] dark:accent-[#a3cfff]"
                 />
               </div>
@@ -790,7 +893,18 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
               disabled={mergeSelectedIds.length < 2}
               onClick={async () => {
                 const selectedDocs = documents.filter((d) => mergeSelectedIds.includes(d.id));
+                if (selectedDocs.length < 2) {
+                  onToast(
+                    language === 'id' ? 'Pilih minimal 2 dokumen untuk digabung.' : 'Select at least 2 documents to merge.',
+                  );
+                  return;
+                }
                 const { pdfBase64, pageImages, pdfBytes } = await mergeDocumentsToPdf(selectedDocs, defaultPaperSize);
+                if (!pageImages.length) {
+                  onToast(language === 'id' ? 'Tidak ada halaman untuk digabung.' : 'No pages to merge.');
+                  return;
+                }
+                const mergedOcr = selectedDocs.flatMap((d) => d.pages.map((p) => p.ocrText || ''));
                 const thumb = await makeThumbnail300(pageImages[0]);
                 const pages = await Promise.all(
                   pageImages.map(async (u, idx) => {
@@ -799,7 +913,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                       id: `pg-${Date.now()}-${idx}`,
                       pageIndex: idx,
                       imageDataUrl: u,
-                      ocrText: '',
+                      ocrText: mergedOcr[idx] || '',
                       width: m.width,
                       height: m.height,
                     };
@@ -869,14 +983,47 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             </div>
             <button
               type="button"
-              disabled={splitSelectedPages.length === 0}
+              disabled={
+                !activeDoc ||
+                ![...splitSelectedPages].some((i) => i >= 0 && i < activeDoc.pages.length)
+              }
               onClick={async () => {
+                // Validate against THIS doc (stale indices from another doc
+                // silently filtered to an empty, crashing extraction before).
+                const validIndices = [...splitSelectedPages]
+                  .filter((i) => i >= 0 && i < activeDoc.pages.length)
+                  .sort((a, b) => a - b);
+                if (!validIndices.length) {
+                  onToast(
+                    language === 'id' ? 'Pilih halaman yang valid untuk dokumen ini.' : 'Select a valid page of this document.',
+                  );
+                  return;
+                }
                 const { pdfBytes, pdfBase64, selectedUrls } = await splitDocumentPages(
                   activeDoc,
-                  splitSelectedPages.sort((a, b) => a - b),
+                  validIndices,
                   defaultPaperSize
                 );
+                if (!selectedUrls.length) {
+                  onToast(language === 'id' ? 'Tidak ada halaman yang bisa diekstrak.' : 'No pages could be extracted.');
+                  return;
+                }
                 const thumb = await makeThumbnail300(selectedUrls[0]);
+                // Per-page dimensions (the old code stamped page 1's size on
+                // every page, corrupting mixed-orientation splits).
+                const splitPages = await Promise.all(
+                  selectedUrls.map(async (u, idx) => {
+                    const m = await makeThumbnail300(u);
+                    return {
+                      id: `pg-${Date.now()}-${idx}`,
+                      pageIndex: idx,
+                      imageDataUrl: u,
+                      ocrText: activeDoc.pages[validIndices[idx]]?.ocrText || '',
+                      width: m.width,
+                      height: m.height,
+                    };
+                  }),
+                );
                 await onSaveDocument({
                   id: `doc-${Date.now()}`,
                   folderId: activeFolderId,
@@ -886,14 +1033,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   pageCount: selectedUrls.length,
                   sizeBytes: pdfBytes.length,
                   thumbDataUrl: thumb.thumbUrl,
-                  pages: selectedUrls.map((u, idx) => ({
-                    id: `pg-${Date.now()}-${idx}`,
-                    pageIndex: idx,
-                    imageDataUrl: u,
-                    ocrText: '',
-                    width: thumb.width,
-                    height: thumb.height,
-                  })),
+                  pages: splitPages,
                   pdfBase64,
                   isLocked: false,
                   starred: false,
@@ -950,9 +1090,16 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
+                      // Apply by page ID, not index: reorder/doc-switch during
+                      // the await must not stamp this rotation onto another page.
+                      const targetId = p.id;
                       const rotated = await scaleAndFilterImage(p.imageDataUrl, 'original', 'balanced', 90);
                       setSortPagesOrder((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, imageDataUrl: rotated.dataUrl } : item))
+                        prev.map((item) =>
+                          item.id === targetId
+                            ? { ...item, imageDataUrl: rotated.dataUrl, width: rotated.width, height: rotated.height }
+                            : item,
+                        )
                       );
                     }}
                     className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full border border-zinc-200 dark:border-[#1d1d1d]"
@@ -973,11 +1120,19 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={async () => {
+                if (!sortPagesOrder.length) {
+                  onToast(language === 'id' ? 'Tidak ada halaman tersisa.' : 'No pages left to save.');
+                  return;
+                }
                 const thumb = await makeThumbnail300(sortPagesOrder[0].imageDataUrl);
+                const sortedPages = sortPagesOrder.map((p, idx) => ({ ...p, pageIndex: idx }));
                 await onUpdateDocument({
                   ...activeDoc,
-                  pages: sortPagesOrder.map((p, idx) => ({ ...p, pageIndex: idx })),
-                  pageCount: sortPagesOrder.length,
+                  // Reorder/rotate/delete invalidates the stored PDF.
+                  pdfBase64: undefined,
+                  pages: sortedPages,
+                  pageCount: sortedPages.length,
+                  sizeBytes: sortedPages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
                   thumbDataUrl: thumb.thumbUrl,
                   lastOpenedAt: Date.now(),
                 });
@@ -1057,8 +1212,65 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
             <button
               type="button"
               onClick={async () => {
-                if (!compressPreviewUrl) return;
-                await saveModifiedFirstPage(compressPreviewUrl, `compressed_${compressQuality}`);
+                if (!activeDoc) return;
+                if (!activeDoc.pages.length) {
+                  onToast(language === 'id' ? 'Dokumen tidak memiliki halaman.' : 'Document has no pages.');
+                  return;
+                }
+                // Compress EVERY page (the old handler saved only page 0
+                // compressed and left the rest at full size while claiming
+                // whole-document savings).
+                try {
+                  const qLevel = compressQuality / 100;
+                  const scaleF = compressQuality < 55 ? 0.65 : compressQuality < 75 ? 0.82 : 1;
+                  // Sequential: one full-res decode at a time (Promise.all over
+                  // every page OOMs low-end WebViews on multi-page docs).
+                  const pages = [];
+                  for (let idx = 0; idx < activeDoc.pages.length; idx++) {
+                    const p = activeDoc.pages[idx];
+                    const img = await loadImageElement(p.imageDataUrl);
+                    const cw = Math.max(1, Math.round(img.naturalWidth * scaleF));
+                    const ch = Math.max(1, Math.round(img.naturalHeight * scaleF));
+                    const cv = document.createElement('canvas');
+                    cv.width = cw;
+                    cv.height = ch;
+                    try {
+                      cv.getContext('2d')!.drawImage(img, 0, 0, cw, ch);
+                      pages.push({
+                        ...p,
+                        id: `pg-${Date.now()}-${idx}`,
+                        pageIndex: idx,
+                        imageDataUrl: cv.toDataURL('image/jpeg', qLevel),
+                        width: cw,
+                        height: ch,
+                      });
+                    } finally {
+                      (img as unknown as ImageBitmap).close?.();
+                      cv.width = 1;
+                      cv.height = 1;
+                    }
+                  }
+                  const thumb = await makeThumbnail300(pages[0].imageDataUrl);
+                  await onSaveDocument({
+                    ...activeDoc,
+                    pdfBase64: undefined,
+                    id: `doc-${Date.now()}`,
+                    title: `${activeDoc.title}_compressed_${compressQuality}`,
+                    thumbDataUrl: thumb.thumbUrl,
+                    pages,
+                    pageCount: pages.length,
+                    sizeBytes: pages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
+                    deletedAt: null,
+                    lastOpenedAt: Date.now(),
+                    createdAt: Date.now(),
+                  });
+                  onToast(language === 'id' ? 'Salinan terkompresi disimpan!' : 'Compressed copy saved!');
+                  onClose();
+                } catch {
+                  onToast(
+                    language === 'id' ? 'Gagal mengompresi dokumen.' : 'Failed to compress document.',
+                  );
+                }
               }}
               className="w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
             >
@@ -1086,8 +1298,15 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                   } else if (toolId === 'convert_ppt') {
                     exportAsPptHtmlSlides(activeDoc);
                   } else if (toolId === 'convert_image') {
-                    const res = await fetch(activeDoc.pages[0].imageDataUrl);
-                    triggerBlobDownload(await res.blob(), `${safeFileName(activeDoc.title)}.jpg`);
+                    // Every page, with an extension matching the actual bytes
+                    // (old code dropped pages 2..n and always named .jpg).
+                    for (let i = 0; i < activeDoc.pages.length; i++) {
+                      const res = await fetch(activeDoc.pages[i].imageDataUrl);
+                      const blob = await res.blob();
+                      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+                      const suffix = activeDoc.pages.length > 1 ? `_p${i + 1}` : '';
+                      triggerBlobDownload(blob, `${safeFileName(activeDoc.title)}${suffix}.${ext}`);
+                    }
                   } else if (toolId === 'convert_long_image') {
                     const stitched = await stitchLongImage(activeDoc.pages.map((p) => p.imageDataUrl));
                     const res = await fetch(stitched);
@@ -1121,7 +1340,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => detectCountCamPoints(countCamImg).then(setCountPoints)}
+                  onClick={() => detectCountCamPoints(countCamImg).then(setCountPoints).catch(() => {})}
                   className="px-4 py-2 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
                 >
                   {language === 'id' ? 'Hitung Ulang' : 'Auto Detect'}
@@ -1171,7 +1390,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 r.onload = () => {
                   const url = String(r.result);
                   setCountCamImg(url);
-                  detectCountCamPoints(url).then(setCountPoints);
+                  detectCountCamPoints(url).then(setCountPoints).catch(() => {});
                 };
                 r.readAsDataURL(f);
               }}
@@ -1193,29 +1412,59 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                     type="button"
                     onClick={async () => {
                       if (qrCamActive) {
+                        qrGenRef.current++;
                         qrStreamRef.current?.getTracks().forEach((t) => t.stop());
+                        qrStreamRef.current = null;
                         setQrCamActive(false);
                         return;
                       }
+                      const gen = ++qrGenRef.current;
                       try {
-                        const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                        const s = await navigator.mediaDevices.getUserMedia({
+                          video: {
+                            facingMode: { ideal: 'environment' },
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 },
+                            frameRate: { ideal: 15, max: 30 },
+                          },
+                          audio: false,
+                        });
+                        if (gen !== qrGenRef.current) {
+                          s.getTracks().forEach((t) => t.stop());
+                          return;
+                        }
                         qrStreamRef.current = s;
-                        if (qrVideoRef.current) qrVideoRef.current.srcObject = s;
+                        if (qrVideoRef.current && qrVideoRef.current.srcObject !== s) {
+                          qrVideoRef.current.srcObject = s;
+                          qrVideoRef.current.play().catch(() => {});
+                        }
                         setQrCamActive(true);
+                        let frames = 0;
                         const tick = () => {
-                          if (!qrStreamRef.current || !qrVideoRef.current) return;
-                          const decoded = decodeQrFromVideoFrame(qrVideoRef.current);
-                          if (decoded) {
-                            setQrResult(decoded);
-                            qrStreamRef.current.getTracks().forEach((t) => t.stop());
-                            setQrCamActive(false);
-                            return;
+                          if (gen !== qrGenRef.current || !qrStreamRef.current) return;
+                          const video = qrVideoRef.current;
+                          if (video && video.readyState >= 2) {
+                            frames++;
+                            // Throttle jsQR to ~1/3 of rAF instead of every vsync.
+                            if (frames % 3 === 0) {
+                              const decoded = decodeQrFromVideoFrame(video);
+                              if (decoded) {
+                                setQrResult(decoded);
+                                qrGenRef.current++;
+                                qrStreamRef.current?.getTracks().forEach((t) => t.stop());
+                                qrStreamRef.current = null;
+                                setQrCamActive(false);
+                                return;
+                              }
+                            }
                           }
                           requestAnimationFrame(tick);
                         };
                         requestAnimationFrame(tick);
                       } catch {
-                        onToast(language === 'id' ? 'Kamera tidak tersedia.' : 'Camera unavailable.');
+                        if (gen === qrGenRef.current) {
+                          onToast(language === 'id' ? 'Kamera tidak tersedia.' : 'Camera unavailable.');
+                        }
                       }
                     }}
                     className="px-4 py-2 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
@@ -1232,7 +1481,7 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 </div>
               </div>
 
-              {qrCamActive && <video ref={qrVideoRef} autoPlay playsInline className="w-full max-h-56 object-cover bg-black" />}
+              {qrCamActive && <video ref={attachQrVideoRef} autoPlay playsInline className="w-full max-h-56 object-cover bg-black" />}
 
               {qrResult && (
                 <div className="border border-[#0369a1]/40 dark:border-[#a3cfff]/40 bg-zinc-50 dark:bg-[#000000] p-3.5 space-y-2">
@@ -1258,11 +1507,28 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
+                  e.target.value = ''; // allow re-picking the same file
                   if (!f) return;
+                  setQrResult('');
                   const r = new FileReader();
+                  r.onerror = () => {
+                    onToast(language === 'id' ? 'Gagal membaca gambar.' : 'Could not read image.');
+                  };
                   r.onload = async () => {
-                    const decoded = await decodeQrFromImageUrl(String(r.result));
-                    setQrResult(decoded || (language === 'id' ? 'QR tidak terdeteksi pada gambar.' : 'No QR code detected in image.'));
+                    try {
+                      const decoded = await decodeQrFromImageUrl(String(r.result));
+                      if (decoded) {
+                        setQrResult(decoded);
+                      } else {
+                        onToast(
+                          language === 'id' ? 'QR tidak terdeteksi pada gambar.' : 'No QR code detected in image.',
+                        );
+                      }
+                    } catch {
+                      onToast(
+                        language === 'id' ? 'Gagal membaca gambar.' : 'Could not decode that image.',
+                      );
+                    }
                   };
                   r.readAsDataURL(f);
                 }}
@@ -1322,11 +1588,31 @@ export const ToolWorkspaceModal: React.FC<ToolWorkspaceModalProps> = ({
               </p>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={async () => {
+                  // Route through the PDF generator: window.print() on the
+                  // fixed scroll modal clips pages beyond the first screenful
+                  // and ignores the paper size. A generated PDF prints
+                  // reliably, one page per sheet, from any PDF viewer.
+                  try {
+                    const { pdfBytes } = await createPdfFromImages(
+                      activeDoc.pages.map((p) => p.imageDataUrl),
+                      defaultPaperSize,
+                      0.88,
+                      activeDoc.title,
+                    );
+                    triggerBlobDownload(
+                      new Blob([pdfBytes.slice()], { type: 'application/pdf' }),
+                      `${safeFileName(activeDoc.title)}.pdf`,
+                    );
+                    onToast(language === 'id' ? 'PDF siap cetak diunduh.' : 'Print-ready PDF downloaded.');
+                  } catch {
+                    onToast(language === 'id' ? 'Gagal membuat PDF.' : 'Failed to create PDF.');
+                  }
+                }}
                 className="w-full min-h-[48px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium inline-flex items-center justify-center gap-2"
               >
                 <Printer className="w-4 h-4" />
-                {language === 'id' ? `Cetak (${defaultPaperSize})` : `Print (${defaultPaperSize})`}
+                {language === 'id' ? `Unduh PDF Cetak (${defaultPaperSize})` : `Download Print PDF (${defaultPaperSize})`}
               </button>
             </div>
             <div className="space-y-4">

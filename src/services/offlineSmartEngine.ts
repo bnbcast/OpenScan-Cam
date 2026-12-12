@@ -19,6 +19,15 @@ export interface StructuredDocumentFields {
   urls: string[];
 }
 
+const MAX_MATH_INPUT_LENGTH = 200;
+// Allocators in mathjs evaluate: range/ones/zeros/identity/matrix. ':' is
+// mathjs range syntax (e.g. 1:1e9). evaluate/concat block the verified
+// nested-eval bypass: evaluate(concat("ra","nge(1,1e9)")). A length cap
+// alone does not stop range(1,1e9) (14 chars), hence both guards. This
+// runs before every evaluate/simplify, including draft-restore paths that
+// bypass the input element. Trade-off: colon ratios (1:2) are sacrificed.
+const UNSUPPORTED_MATH_RE = /\b(?:range|ones|zeros|identity|matrix|evaluate|concat)\b|:/i;
+
 export function solveMathExpression(input: string): MathSolution {
   const cleaned = input
     .replace(/×/g, '*')
@@ -30,6 +39,12 @@ export function solveMathExpression(input: string): MathSolution {
 
   if (!cleaned) {
     return { result: '', simplified: '', steps: [], error: 'Enter an equation or expression.' };
+  }
+  if (cleaned.length > MAX_MATH_INPUT_LENGTH) {
+    return { result: '', simplified: '', steps: [], error: `Expression too long (max ${MAX_MATH_INPUT_LENGTH} characters).` };
+  }
+  if (UNSUPPORTED_MATH_RE.test(cleaned)) {
+    return { result: '', simplified: '', steps: [], error: 'Matrix/range expressions are not supported.' };
   }
 
   try {
@@ -181,7 +196,9 @@ export function decodeQrFromVideoFrame(video: HTMLVideoElement): string | null {
   const ctx = canvas.getContext('2d')!;
   ctx.drawImage(video, 0, 0, w, h);
   const imgData = ctx.getImageData(0, 0, w, h);
-  const code = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+  // attemptBoth: inverted (white-on-black) codes must decode live too, not
+  // only from gallery images. Callers throttle frame rate to bound cost.
+  const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
   canvas.width = 1;
   canvas.height = 1;
   return code ? code.data : null;
@@ -413,7 +430,12 @@ const OFFLINE_DICT: Array<[string, string]> = [
   ['arsip', 'archive'],
 ];
 
-const SORTED_DICT = [...OFFLINE_DICT].sort((a, b) => Math.max(b[0].length, b[1].length) - Math.max(a[0].length, a[1].length));
+// Per-direction source-length ordering: longest source phrase first, so
+// "surat keterangan domisili" wins over its prefix "surat keterangan".
+// (The old max(id,en) key let short ID phrases with long English glosses
+// outrank longer ID phrases containing them, producing hybrid output.)
+const SORTED_BY_ID = [...OFFLINE_DICT].sort((a, b) => b[0].length - a[0].length);
+const SORTED_BY_EN = [...OFFLINE_DICT].sort((a, b) => b[1].length - a[1].length);
 
 function preserveCase(source: string, replacement: string): string {
   if (source === source.toUpperCase() && source.length > 1) return replacement.toUpperCase();
@@ -425,7 +447,8 @@ function preserveCase(source: string, replacement: string): string {
 
 export function translateOfflineText(text: string, direction: 'id_to_en' | 'en_to_id'): string {
   let out = text;
-  for (const [idPhrase, enPhrase] of SORTED_DICT) {
+  const sorted = direction === 'id_to_en' ? SORTED_BY_ID : SORTED_BY_EN;
+  for (const [idPhrase, enPhrase] of sorted) {
     const src = direction === 'id_to_en' ? idPhrase : enPhrase;
     const dst = direction === 'id_to_en' ? enPhrase : idPhrase;
     const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

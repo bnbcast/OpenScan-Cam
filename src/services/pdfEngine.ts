@@ -28,33 +28,49 @@ export function base64ToUint8(base64: string): Uint8Array {
 
 async function dataUrlToJpegBytes(dataUrl: string, quality = 0.82): Promise<Uint8Array> {
   const img = await loadImageElement(dataUrl);
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || 800;
-  canvas.height = img.naturalHeight || 1000;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0);
-  const jpegUrl = canvas.toDataURL('image/jpeg', quality);
-  canvas.width = 1;
-  canvas.height = 1;
-  return base64ToUint8(jpegUrl.split(',')[1] ?? '');
+  try {
+    // Defensive cap: pages from the capped scan pipeline are <=2048px, but
+    // imported/normalized raws can be far larger (24MP canvas OOM risk).
+    const srcW = img.naturalWidth || 800;
+    const srcH = img.naturalHeight || 1000;
+    const capScale = Math.min(1, 2048 / Math.max(srcW, srcH));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(srcW * capScale));
+    canvas.height = Math.max(1, Math.round(srcH * capScale));
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const jpegUrl = canvas.toDataURL('image/jpeg', quality);
+    canvas.width = 1;
+    canvas.height = 1;
+    return base64ToUint8(jpegUrl.split(',')[1] ?? '');
+  } finally {
+    // Release decoded bitmap backing store (no-op for <img> fallbacks).
+    (img as unknown as ImageBitmap).close?.();
+  }
+}
+
+/** Page size follows the image orientation (landscape scans get landscape pages). */
+function pageSizeFor(imgW: number, imgH: number, paperSize: PaperSize): [number, number] {
+  const [pw, ph] = PAPER_DIMENSIONS[paperSize];
+  return imgW > imgH ? [ph, pw] : [pw, ph];
 }
 
 export async function createPdfFromImages(
   imageDataUrls: string[],
   paperSize: PaperSize = 'A4',
-  jpegQuality = 0.82,
+  jpegQuality = 0.88,
   title = 'OpenScan Document'
 ): Promise<{ pdfBytes: Uint8Array; pdfBase64: string }> {
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(title);
   pdfDoc.setProducer('OpenScan (@cantoo/pdf-lib)');
-  const [pw, ph] = PAPER_DIMENSIONS[paperSize];
 
   for (const url of imageDataUrls) {
     const jpgBytes = await dataUrlToJpegBytes(url, jpegQuality);
     const embedded = await pdfDoc.embedJpg(jpgBytes);
+    const [pw, ph] = pageSizeFor(embedded.width, embedded.height, paperSize);
     const page = pdfDoc.addPage([pw, ph]);
     const margin = 20;
     const availW = pw - margin * 2;
@@ -94,11 +110,11 @@ export async function mergeDocumentsToPdf(
         // Fallback to page images below
       }
     }
-    const [pw, ph] = PAPER_DIMENSIONS[paperSize];
     for (const p of doc.pages) {
       pageImages.push(p.imageDataUrl);
-      const jpgBytes = await dataUrlToJpegBytes(p.imageDataUrl, 0.8);
+      const jpgBytes = await dataUrlToJpegBytes(p.imageDataUrl, 0.88);
       const img = await merged.embedJpg(jpgBytes);
+      const [pw, ph] = pageSizeFor(img.width, img.height, paperSize);
       const page = merged.addPage([pw, ph]);
       const scale = Math.min((pw - 32) / img.width, (ph - 32) / img.height);
       page.drawImage(img, {
@@ -122,7 +138,7 @@ export async function splitDocumentPages(
   const selectedUrls = zeroBasedIndices
     .filter((i) => i >= 0 && i < doc.pages.length)
     .map((i) => doc.pages[i].imageDataUrl);
-  const { pdfBytes, pdfBase64 } = await createPdfFromImages(selectedUrls, paperSize, 0.82, `${doc.title} (Split)`);
+  const { pdfBytes, pdfBase64 } = await createPdfFromImages(selectedUrls, paperSize, 0.88, `${doc.title} (Split)`);
   return { pdfBytes, pdfBase64, selectedUrls };
 }
 
@@ -135,11 +151,11 @@ export async function addProtectedCoverMetadata(
   pdfDoc.setTitle(`${doc.title} [Protected]`);
   pdfDoc.setSubject(`Protected with OpenScan Vault PIN (${pinCode.length} digits)`);
   const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-  const [pw, ph] = PAPER_DIMENSIONS[paperSize];
 
   for (const p of doc.pages) {
-    const jpgBytes = await dataUrlToJpegBytes(p.imageDataUrl, 0.8);
+    const jpgBytes = await dataUrlToJpegBytes(p.imageDataUrl, 0.88);
     const img = await pdfDoc.embedJpg(jpgBytes);
+    const [pw, ph] = pageSizeFor(img.width, img.height, paperSize);
     const page = pdfDoc.addPage([pw, ph]);
     const scale = Math.min((pw - 40) / img.width, (ph - 60) / img.height);
     page.drawImage(img, {
@@ -171,11 +187,30 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
+function escapeRtf(text: string): string {
+  return text
+    .replace(/\\/g, '\\\\')
+    .replace(/\{/g, '\\{')
+    .replace(/\}/g, '\\}')
+    .replace(/[^\x00-\x7f]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      return code > 32767 ? `\\u${code - 65536}?` : `\\u${code}?`;
+    });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export function exportAsWordRtf(doc: DocumentItem): void {
   const body = doc.pages
-    .map((p, idx) => `\\b Page ${idx + 1}\\b0\\par ${(p.ocrText || doc.title).replace(/\n/g, '\\par ')}\\par\\par`)
+    .map((p, idx) => `\\b Page ${idx + 1}\\b0\\par ${escapeRtf(p.ocrText || doc.title).replace(/\n/g, '\\par ')}\\par\\par`)
     .join('');
-  const rtf = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}\\fs22 \\b ${doc.title}\\b0\\par\\par ${body}}`;
+  const rtf = `{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0 Arial;}}\\fs22 \\b ${escapeRtf(doc.title)}\\b0\\par\\par ${body}}`;
   triggerBlobDownload(new Blob([rtf], { type: 'application/rtf' }), `${safeFileName(doc.title)}.rtf`);
 }
 
@@ -187,7 +222,19 @@ export function exportAsExcelCsv(doc: DocumentItem): void {
       rows.push([String(idx + 1), doc.title, line]);
     });
   });
-  const csv = rows.map((r) => r.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csv =
+    '\uFEFF' +
+    rows
+      .map((r) =>
+        r
+          .map((cell) => {
+            // Neutralise spreadsheet formula injection from OCR/user text.
+            const safe = /^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell;
+            return `"${safe.replace(/"/g, '""')}"`;
+          })
+          .join(','),
+      )
+      .join('\r\n');
   triggerBlobDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `${safeFileName(doc.title)}.csv`);
 }
 
@@ -196,13 +243,13 @@ export function exportAsPptHtmlSlides(doc: DocumentItem): void {
     .map(
       (p, idx) => `
       <section style="min-height:92vh;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:32px;border-bottom:2px solid #e2e8f0;page-break-after:always;">
-        <h2 style="font-family:sans-serif;color:#0f172a;margin:0 0 16px;">${doc.title} — Slide ${idx + 1}</h2>
-        <img src="${p.imageDataUrl}" style="max-width:90%;max-height:72vh;border:1px solid #cbd5e1;border-radius:8px;" />
-        <p style="font-family:sans-serif;color:#475569;max-width:720px;margin-top:16px;">${(p.ocrText || '').replace(/</g, '&lt;')}</p>
+        <h2 style="font-family:sans-serif;color:#0f172a;margin:0 0 16px;">${escapeHtml(doc.title)} — Slide ${idx + 1}</h2>
+        <img src="${p.imageDataUrl}" alt="" style="max-width:90%;max-height:72vh;border:1px solid #cbd5e1;border-radius:8px;" />
+        <p style="font-family:sans-serif;color:#475569;max-width:720px;margin-top:16px;">${escapeHtml(p.ocrText || '')}</p>
       </section>`
     )
     .join('');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${doc.title} Slides</title></head><body style="margin:0;background:#f8fafc;">${slides}</body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(doc.title)} Slides</title></head><body style="margin:0;background:#f8fafc;">${slides}</body></html>`;
   triggerBlobDownload(new Blob([html], { type: 'text/html' }), `${safeFileName(doc.title)}-slides.html`);
 }
 

@@ -203,26 +203,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-4 pt-1 text-xs">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.autoSync}
-                onChange={(e) => onUpdateSettings({ ...settings, autoSync: e.target.checked })}
-                className="accent-[#040404] dark:accent-[#a3cfff]"
-              />
-              {lang === 'id' ? 'Sinkron Otomatis' : 'Auto Sync'}
-            </label>
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.wifiOnlySync}
-                onChange={(e) => onUpdateSettings({ ...settings, wifiOnlySync: e.target.checked })}
-                className="accent-[#040404] dark:accent-[#a3cfff]"
-              />
-              {lang === 'id' ? 'Hanya Wi-Fi' : 'Wi-Fi Only Sync'}
-            </label>
-          </div>
+          {/* Sync toggles removed: cloud sync is simulated/local-only in this
+              build, so Auto Sync / Wi-Fi-only controls were dead UI. */}
         </div>
       </section>
 
@@ -398,7 +380,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
             >
               <option value="auto">{lang === 'id' ? 'Orientasi: Otomatis' : 'Orientation: Auto'}</option>
               <option value="horizontal">Horizontal</option>
-              <option value="vertical">Vertical</option>
+              <option value="vertical">{lang === 'id' ? 'Vertikal' : 'Vertical'}</option>
             </select>
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs">
@@ -480,12 +462,17 @@ export const AccountView: React.FC<AccountViewProps> = ({
               onChange={(e) => onUpdateSettings({ ...settings, defaultFilter: e.target.value as FilterPreset })}
               className="w-full min-h-[40px] border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-2.5 text-xs"
             >
-              <option value="magic">Magic Color</option>
-              <option value="original">Original</option>
-              <option value="whiteboard">Whiteboard</option>
-              <option value="grayscale">Grayscale</option>
-              <option value="bw_ink">B&amp;W Ink (Sauvola)</option>
+              <option value="original">{lang === 'id' ? 'Asli' : 'Original'}</option>
+              <option value="magic">{lang === 'id' ? 'Ditingkatkan' : 'Enhanced'}</option>
+              <option value="whiteboard">{lang === 'id' ? 'Papan Tulis' : 'Whiteboard'}</option>
+              <option value="grayscale">{lang === 'id' ? 'Skala Abu' : 'Grayscale'}</option>
+              <option value="bw_ink">{lang === 'id' ? 'Hitam Putih' : 'Black & White'}</option>
             </select>
+            <p className="text-[11px] text-zinc-500 dark:text-[#a1a1aa] mt-1">
+              {lang === 'id'
+                ? 'Berlaku untuk pindaian baru. Halaman tersimpan tidak berubah.'
+                : 'Applies to new scans only. Saved pages are unchanged.'}
+            </p>
           </div>
         </div>
 
@@ -500,37 +487,12 @@ export const AccountView: React.FC<AccountViewProps> = ({
               className="accent-[#040404] dark:accent-[#a3cfff]"
             />
           </label>
-          <label className="flex items-center justify-between border border-zinc-200 dark:border-[#1d1d1d] px-3 py-2.5">
-            <span>{lang === 'id' ? 'Salin Teks OCR Otomatis' : 'Auto-Copy Extracted Text'}</span>
-            <input
-              type="checkbox"
-              checked={settings.autoCopyOcr}
-              onChange={(e) => onUpdateSettings({ ...settings, autoCopyOcr: e.target.checked })}
-              className="accent-[#040404] dark:accent-[#a3cfff]"
-            />
-          </label>
-          <label className="flex items-center justify-between border border-zinc-200 dark:border-[#1d1d1d] px-3 py-2.5">
-            <span className="inline-flex items-center gap-1.5">
-              <Bell className="w-3.5 h-3.5 text-zinc-500 dark:text-[#d6d6d5]" />
-              {lang === 'id' ? 'Notifikasi & Pengingat' : 'Notifications'}
-            </span>
-            <input
-              type="checkbox"
-              checked={settings.notificationsEnabled}
-              onChange={(e) => onUpdateSettings({ ...settings, notificationsEnabled: e.target.checked })}
-              className="accent-[#040404] dark:accent-[#a3cfff]"
-            />
-          </label>
+          {/* Auto-copy OCR and Notifications toggles removed: neither had a
+              runtime consumer (no OCR engine / no notification system), so
+              they were dead UI. Re-add only when wired for real. */}
           <div className="flex items-center justify-between border border-zinc-200 dark:border-[#1d1d1d] px-3 py-2">
             <span>{lang === 'id' ? 'Flavor Build APK' : 'APK Build Flavor'}</span>
-            <select
-              value={settings.buildFlavor}
-              onChange={(e) => onUpdateSettings({ ...settings, buildFlavor: e.target.value as BuildFlavor })}
-              className="bg-zinc-100 dark:bg-[#000000] border border-zinc-200 dark:border-[#1d1d1d] px-2 py-1 text-xs font-mono"
-            >
-              <option value="foss">foss (Pure MIT)</option>
-              <option value="play">play (MLKit)</option>
-            </select>
+            <span className="text-xs font-mono uppercase">{settings.buildFlavor}</span>
           </div>
         </div>
 
@@ -556,12 +518,13 @@ export const AccountView: React.FC<AccountViewProps> = ({
               try {
                 const res = await benchmarkWorkerSpeed();
                 setBenchResult(res);
-                await onUpdateSettings({ ...settings, scanQuality: res.recommendedQuality });
                 onToast(
                   lang === 'id'
-                    ? `Benchmark ${res.elapsedMs}ms selesai · Kualitas disetel ke ${res.recommendedQuality.toUpperCase()}`
-                    : `Benchmark ${res.elapsedMs}ms done · Quality set to ${res.recommendedQuality.toUpperCase()}`
+                    ? `Benchmark ${res.elapsedMs}ms selesai · Disarankan: ${res.recommendedQuality.toUpperCase()}`
+                    : `Benchmark ${res.elapsedMs}ms done · Recommended: ${res.recommendedQuality.toUpperCase()}`
                 );
+              } catch {
+                onToast(lang === 'id' ? 'Benchmark gagal.' : 'Benchmark failed.');
               } finally {
                 setBenching(false);
               }
@@ -572,6 +535,19 @@ export const AccountView: React.FC<AccountViewProps> = ({
               ? lang === 'id' ? 'Menguji…' : 'Testing…'
               : lang === 'id' ? 'Uji & Kalibrasi' : 'Run Benchmark'}
           </button>
+          {benchResult && benchResult.recommendedQuality !== settings.scanQuality && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({ ...settings, scanQuality: benchResult.recommendedQuality })
+              }
+              className="px-3.5 py-1.5 rounded-full border border-[#040404] dark:border-[#ededed] text-[11px] font-medium"
+            >
+              {lang === 'id'
+                ? `Terapkan ${benchResult.recommendedQuality.toUpperCase()}`
+                : `Apply ${benchResult.recommendedQuality.toUpperCase()}`}
+            </button>
+          )}
         </div>
 
         {/* Security & PIN */}

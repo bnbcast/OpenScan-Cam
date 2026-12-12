@@ -37,7 +37,7 @@ export const PWAInstallButton: React.FC<{ language: Language; compact?: boolean 
         }`}
       >
         <Smartphone className="w-4 h-4" />
-        {language === 'id' ? 'Pasang PWA / APK' : 'Install PWA / APK'}
+        {language === 'id' ? 'Pasang Aplikasi' : 'Install App'}
       </button>
 
       {showGuide && (
@@ -56,7 +56,7 @@ export const PWAInstallButton: React.FC<{ language: Language; compact?: boolean 
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="mt-3 text-sm text-zinc-600 dark:text-[#d6d6d5] leading-relaxed">
+            <p className="mt-3 text-sm text-zinc-600 dark:text-[#d6d6d5] leading-relaxed whitespace-pre-line">
               {isIOS
                 ? language === 'id'
                   ? '1. Ketuk tombol Bagikan (Share) di Safari.\n2. Pilih Tambahkan ke Layar Utama.'

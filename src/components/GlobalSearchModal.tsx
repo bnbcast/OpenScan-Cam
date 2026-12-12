@@ -26,33 +26,35 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   onLaunchTool,
 }) => {
   const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
 
   const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const matchedDocs = documents
-      .filter((d) => {
-        if (!q) return true;
-        const ocr = d.pages.map((p) => p.ocrText).join(' ').toLowerCase();
-        return d.title.toLowerCase().includes(q) || ocr.includes(q);
-      })
-      .slice(0, 6);
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matchesAll = (...haystacks: string[]) =>
+      tokens.length === 0 ||
+      tokens.every((t) => haystacks.some((h) => h.toLowerCase().includes(t)));
 
-    const matchedFolders = folders
-      .filter((f) => !q || f.name.toLowerCase().includes(q))
-      .slice(0, 4);
+    const matchedDocs = documents.filter((d) => {
+      if (!tokens.length) return true;
+      const ocr = d.pages.map((p) => p.ocrText).join(' ');
+      return matchesAll(d.title, ocr);
+    });
+
+    const matchedFolders = folders.filter((f) => matchesAll(f.name));
 
     const matchedTools = TOOL_CATALOG.filter((t) => {
-      if (!q) return false;
-      return (
-        t.label.en.toLowerCase().includes(q) ||
-        t.label.id.toLowerCase().includes(q) ||
-        t.desc.en.toLowerCase().includes(q) ||
-        t.desc.id.toLowerCase().includes(q)
-      );
-    }).slice(0, 6);
+      if (!tokens.length) return false;
+      return matchesAll(t.label.en, t.label.id, t.desc.en, t.desc.id);
+    });
 
     return { matchedDocs, matchedFolders, matchedTools };
   }, [query, documents, folders]);
+
+  const visibleTools = showAll ? results.matchedTools : results.matchedTools.slice(0, 6);
+  const visibleFolders = showAll ? results.matchedFolders : results.matchedFolders.slice(0, 4);
+  const visibleDocs = showAll ? results.matchedDocs : results.matchedDocs.slice(0, 6);
+  const hasMore =
+    results.matchedTools.length > 6 || results.matchedFolders.length > 4 || results.matchedDocs.length > 6;
 
   if (!isOpen) return null;
 
@@ -64,7 +66,10 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           type="text"
           autoFocus
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setShowAll(false);
+          }}
           placeholder={
             language === 'id'
               ? 'Cari file, teks OCR, folder, atau alat...'
@@ -83,13 +88,24 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 max-w-4xl w-full mx-auto space-y-6">
+        {hasMore && !showAll && (
+          <button
+            type="button"
+            onClick={() => setShowAll(true)}
+            className="min-h-[44px] px-4 rounded-full border border-zinc-300 dark:border-[#1d1d1d] bg-white dark:bg-[#0b0b0b] text-sm font-medium text-[#040404] dark:text-[#f9f8f9]"
+          >
+            {language === 'id' ? 'Tampilkan semua hasil' : 'Show all results'}
+          </button>
+        )}
         {results.matchedTools.length > 0 && (
           <section>
             <h3 className="text-xs font-medium text-zinc-500 dark:text-[#d6d6d5] mb-2">
               {language === 'id' ? 'Alat Offline' : 'Offline Tools'}
+              {results.matchedTools.length > visibleTools.length &&
+                ` (${visibleTools.length}/${results.matchedTools.length})`}
             </h3>
             <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d] bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d]">
-              {results.matchedTools.map((tool) => (
+              {visibleTools.map((tool) => (
                 <button
                   key={tool.id}
                   type="button"
@@ -120,9 +136,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           <section>
             <h3 className="text-xs font-medium text-zinc-500 dark:text-[#d6d6d5] mb-2">
               {language === 'id' ? 'Folder' : 'Folders'}
+              {results.matchedFolders.length > visibleFolders.length &&
+                ` (${visibleFolders.length}/${results.matchedFolders.length})`}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {results.matchedFolders.map((folder) => (
+              {visibleFolders.map((folder) => (
                 <button
                   key={folder.id}
                   type="button"
@@ -145,6 +163,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         <section>
           <h3 className="text-xs font-medium text-zinc-500 dark:text-[#d6d6d5] mb-2">
             {language === 'id' ? 'Dokumen & Indeks Teks OCR' : 'Documents & OCR Text Index'}
+            {results.matchedDocs.length > visibleDocs.length &&
+              ` (${visibleDocs.length}/${results.matchedDocs.length})`}
           </h3>
           {results.matchedDocs.length === 0 ? (
             <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-6 text-center text-sm text-zinc-500 dark:text-[#d6d6d5]">
@@ -152,7 +172,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d] bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d]">
-              {results.matchedDocs.map((doc) => (
+              {visibleDocs.map((doc) => (
                 <button
                   key={doc.id}
                   type="button"
@@ -165,7 +185,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   <img
                     src={doc.thumbDataUrl}
                     alt={doc.title}
-                    className="h-11 w-9 object-cover border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
+                    className="h-11 w-9 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
                   />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-[#040404] dark:text-[#f9f8f9] truncate">

@@ -68,11 +68,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const faqs = [
     {
       q: 'Does OpenScan run 100% offline without uploading documents?',
-      a: 'Yes. Every camera capture, 4-corner perspective warp, PDF merge/split, OCR index, math solver, and file export executes locally in browser or Android WebView memory and writes strictly to local IndexedDB.',
+      a: 'Yes. Every camera capture, 4-corner perspective warp, PDF merge/split, text-line detection, math solver, and file export executes locally in browser or Android WebView memory and writes strictly to local IndexedDB.',
     },
     {
       q: 'How does it stay fast on 2 GB and 3 GB RAM phones?',
-      a: 'Eco scan mode caps image canvas width at 960px, generates 300px thumbnails for list views instead of decoding full-res pages, and caps vertical long-image stitching at 7600px so low-end devices never hit memory crashes.',
+      a: 'Eco scan mode caps the longest image edge at 1280px (Balanced 1800px, HD 2048px), generates 300px-wide thumbnails for list views instead of decoding full-res pages, and caps vertical long-image stitching at 7600px so low-end devices never hit memory crashes.',
     },
     {
       q: 'What is included in single-page and multi-page scanning?',
@@ -80,7 +80,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
     {
       q: 'How do Kisi, Suara, and Ukur Rata improve scan alignment?',
-      a: 'Kisi overlays a crisp 3x3 alignment grid, Suara plays a zero-asset synthesized shutter click, and Ukur Rata reads live gyroscope tilt (or tests angle manually) to signal when your camera is flat at 0.0 degrees.',
+      a: 'Kisi overlays a crisp 3x3 alignment grid, Suara plays a zero-asset synthesized shutter click, and Ukur Rata reads live gyroscope tilt to signal when your camera is flat at 0.0 degrees.',
     },
     {
       q: 'Are deleted documents lost immediately?',
@@ -88,7 +88,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     },
     {
       q: 'Can I build the Android APK myself from source?',
-      a: 'Yes. The repository includes a GitHub Actions workflow targeting both a pure MIT foss flavor and a play flavor, keeping android native scaffolds clean and reproducible.',
+      a: 'The web app builds from source with npm run build. Android APK packaging via Capacitor is documented in the README (one-time toolchain setup), and the GitHub Actions workflow typechecks, tests, and builds the web app on every push.',
     },
   ];
 
@@ -186,7 +186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </h1>
 
               <p className="text-base leading-[1.65] text-[#e5e5e4] max-w-[54ch]">
-                Capture single or multi-page PDFs, warp 4 corners, crop IDs, extract searchable text, and annotate paperwork right inside your local vault. Engineered for 2 GB RAM Android devices with zero cloud lock-in.
+                Capture single or multi-page PDFs, warp 4 corners, crop IDs, add searchable notes, and annotate paperwork right inside your local vault. Engineered for 2 GB RAM Android devices with zero cloud lock-in.
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -222,9 +222,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
               <div>
                 <p className="text-3xl lg:text-4xl font-medium tracking-tight text-[#f9f8f9] tabular-nums">
-                  &lt; 25 MB
+                  ~2 MB
                 </p>
-                <p className="mt-1 text-sm text-[#d6d6d5]">APK footprint</p>
+                <p className="mt-1 text-sm text-[#d6d6d5]">Offline precache</p>
               </div>
             </div>
           </div>
@@ -317,7 +317,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </div>
                     <div className="pt-3 border-t border-[#040404]/15 flex items-center justify-between text-[11px] font-mono">
                       <span>{heroPages[heroActivePage - 1]?.meta}</span>
-                      <span>300 DPI</span>
+                      <span>HD 2048px</span>
                     </div>
                     {/* Sharp 4-corner markers */}
                     <span className="absolute -top-1.5 -left-1.5 h-3 w-3 bg-[#ededed] border border-[#040404]" />
@@ -380,7 +380,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               { name: 'PWA Offline', glyph: 'M5 12h14 M12 5l7 7-7 7' },
               { name: 'MathJS', glyph: 'M5 17L19 7 M6 7h4 M14 17h4' },
               { name: 'jsQR Engine', glyph: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M15 15h5v5h-5z' },
-              { name: 'GitHub APK', glyph: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z' },
+              { name: 'GitHub Releases', glyph: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z' },
             ].map((item) => (
               <div
                 key={item.name}
@@ -613,7 +613,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 IndexedDB vault, bilingual UI, and safe Trash restore
               </h3>
               <p className="text-base leading-[1.65] text-[#e5e5e4]">
-                Organize documents in folders, protect sensitive records with PIN lock, and search every page by OCR text. Deleted files rest safely in the Recycle Bin until you restore or empty them.
+                Organize documents in folders, gate the app with a PIN lock, and search your documents by title and notes. Deleted files rest safely in the Recycle Bin until you restore or empty them.
               </p>
               <div className="pt-2">
                 <button
@@ -834,7 +834,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </p>
               </div>
               <div className="border-t border-[#1d1d1d] pt-4 text-xs font-mono text-[#d6d6d5]">
-                IndexedDB Vault · Folder filters · PIN protection
+                IndexedDB Vault · Folder filters · App PIN lock
               </div>
             </div>
           </div>
@@ -927,10 +927,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <ul className="space-y-3 border-t border-[#1d1d1d] pt-6 text-sm text-[#e5e5e4]">
                   {[
-                    'Pure MIT foss & MLKit play build flavors',
-                    'Automated GitHub Actions APK pipeline',
-                    'App PIN lock & custom widget shortcuts',
-                    'Simulated Google & OneDrive sync hooks',
+                    'MIT-licensed — build it yourself from source',
+                    'GitHub Actions CI: typecheck, tests, web build',
+                    'App PIN lock for casual access',
+                    'Local vault export (PDF/JPG), no cloud sync',
                   ].map((f) => (
                     <li key={f} className="flex items-start gap-2.5">
                       <Check className="w-4 h-4 text-[#d6d6d5] shrink-0 mt-0.5" />

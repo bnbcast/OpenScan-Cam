@@ -1,6 +1,5 @@
 {
-  "name": "CamScan FOSS",
+  "name": "OpenScan",
   "description": "Lightweight 100% offline bilingual document scanner, PDF toolkit, and local vault for low-end devices.",
-  "requestFramePermissions": ["camera"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "requestFramePermissions": ["camera"]
 }

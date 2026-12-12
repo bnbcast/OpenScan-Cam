@@ -1,0 +1,3482 @@
+[
+ {
+  "id": "page001",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1193,
+    0.1224
+   ],
+   [
+    0.8142,
+    0.0879
+   ],
+   [
+    0.89,
+    0.8906
+   ],
+   [
+    0.1621,
+    0.9075
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page002",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1286,
+    0.1707
+   ],
+   [
+    0.8756,
+    0.1522
+   ],
+   [
+    0.9007,
+    0.8372
+   ],
+   [
+    0.1043,
+    0.8584
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page003",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1481,
+    0.1968
+   ],
+   [
+    0.7724,
+    0.149
+   ],
+   [
+    0.8779,
+    0.8044
+   ],
+   [
+    0.1879,
+    0.8394
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page004",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1409,
+    0.1777
+   ],
+   [
+    0.7956,
+    0.1458
+   ],
+   [
+    0.8346,
+    0.846
+   ],
+   [
+    0.1958,
+    0.8663
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page005",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.232,
+    0.1521
+   ],
+   [
+    0.8639,
+    0.1683
+   ],
+   [
+    0.8056,
+    0.8242
+   ],
+   [
+    0.18,
+    0.8004
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page006",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1932,
+    0.1064
+   ],
+   [
+    0.8305,
+    0.1088
+   ],
+   [
+    0.8365,
+    0.9192
+   ],
+   [
+    0.1618,
+    0.8825
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page007",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1723,
+    0.1102
+   ],
+   [
+    0.8368,
+    0.0714
+   ],
+   [
+    0.8734,
+    0.8923
+   ],
+   [
+    0.1594,
+    0.9119
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page008",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1947,
+    0.1367
+   ],
+   [
+    0.8173,
+    0.1451
+   ],
+   [
+    0.7955,
+    0.868
+   ],
+   [
+    0.1408,
+    0.8617
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page009",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.213,
+    0.1188
+   ],
+   [
+    0.8336,
+    0.1146
+   ],
+   [
+    0.8223,
+    0.9055
+   ],
+   [
+    0.1766,
+    0.8785
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page010",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1633,
+    0.1492
+   ],
+   [
+    0.8782,
+    0.1674
+   ],
+   [
+    0.861,
+    0.8749
+   ],
+   [
+    0.0894,
+    0.8346
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page011",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2135,
+    0.125
+   ],
+   [
+    0.8395,
+    0.1481
+   ],
+   [
+    0.7758,
+    0.8787
+   ],
+   [
+    0.1412,
+    0.8214
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page012",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1637,
+    0.1245
+   ],
+   [
+    0.8418,
+    0.1262
+   ],
+   [
+    0.8372,
+    0.9024
+   ],
+   [
+    0.1069,
+    0.852
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page013",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1568,
+    0.1498
+   ],
+   [
+    0.8832,
+    0.138
+   ],
+   [
+    0.8627,
+    0.8903
+   ],
+   [
+    0.1304,
+    0.8609
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page014",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0791,
+    0.1731
+   ],
+   [
+    0.792,
+    0.088
+   ],
+   [
+    0.9453,
+    0.8265
+   ],
+   [
+    0.1727,
+    0.8771
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page015",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1092,
+    0.1183
+   ],
+   [
+    0.8079,
+    0.0875
+   ],
+   [
+    0.8962,
+    0.8535
+   ],
+   [
+    0.1624,
+    0.8876
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page016",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1509,
+    0.1309
+   ],
+   [
+    0.93,
+    0.189
+   ],
+   [
+    0.8323,
+    0.8902
+   ],
+   [
+    0.0677,
+    0.8205
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page017",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.155,
+    0.0953
+   ],
+   [
+    0.8782,
+    0.1042
+   ],
+   [
+    0.8724,
+    0.9081
+   ],
+   [
+    0.1156,
+    0.8972
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page018",
+  "category": "doc",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1631,
+    0.1833
+   ],
+   [
+    0.7779,
+    0.1312
+   ],
+   [
+    0.8428,
+    0.8461
+   ],
+   [
+    0.2298,
+    0.8506
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page019",
+  "category": "doc",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1273,
+    0.1458
+   ],
+   [
+    0.8253,
+    0.1107
+   ],
+   [
+    0.8791,
+    0.8559
+   ],
+   [
+    0.1462,
+    0.8767
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page020",
+  "category": "doc",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2243,
+    0.1098
+   ],
+   [
+    0.8368,
+    0.1128
+   ],
+   [
+    0.8081,
+    0.9089
+   ],
+   [
+    0.1922,
+    0.8829
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page021",
+  "category": "doc",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1579,
+    0.0934
+   ],
+   [
+    0.9243,
+    0.1208
+   ],
+   [
+    0.8209,
+    0.9082
+   ],
+   [
+    0.0883,
+    0.8795
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page022",
+  "category": "doc",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.129,
+    0.1327
+   ],
+   [
+    0.7019,
+    0.0794
+   ],
+   [
+    0.8351,
+    0.8712
+   ],
+   [
+    0.2668,
+    0.907
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page023",
+  "category": "doc",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1365,
+    0.1296
+   ],
+   [
+    0.7752,
+    0.0806
+   ],
+   [
+    0.8673,
+    0.8771
+   ],
+   [
+    0.2033,
+    0.8995
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page024",
+  "category": "doc",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2014,
+    0.154
+   ],
+   [
+    0.8603,
+    0.1492
+   ],
+   [
+    0.8478,
+    0.8758
+   ],
+   [
+    0.1528,
+    0.8561
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page025",
+  "category": "doc",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1302,
+    0.1465
+   ],
+   [
+    0.7588,
+    0.0883
+   ],
+   [
+    0.8682,
+    0.8724
+   ],
+   [
+    0.2265,
+    0.9214
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page026",
+  "category": "doc",
+  "lighting": "warm",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1589,
+    0.1214
+   ],
+   [
+    0.7599,
+    0.1051
+   ],
+   [
+    0.8237,
+    0.8924
+   ],
+   [
+    0.2173,
+    0.9028
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page027",
+  "category": "doc",
+  "lighting": "warm",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.183,
+    0.0975
+   ],
+   [
+    0.8843,
+    0.1115
+   ],
+   [
+    0.8356,
+    0.9023
+   ],
+   [
+    0.1041,
+    0.8769
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page028",
+  "category": "doc",
+  "lighting": "warm",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1576,
+    0.1633
+   ],
+   [
+    0.8442,
+    0.1305
+   ],
+   [
+    0.876,
+    0.8292
+   ],
+   [
+    0.1814,
+    0.8294
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page029",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 1.2,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2486,
+    0.1628
+   ],
+   [
+    0.8475,
+    0.1724
+   ],
+   [
+    0.787,
+    0.8386
+   ],
+   [
+    0.1456,
+    0.7901
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page030",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 1.2,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1484,
+    0.1102
+   ],
+   [
+    0.8951,
+    0.1029
+   ],
+   [
+    0.8846,
+    0.9165
+   ],
+   [
+    0.1026,
+    0.9021
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page031",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 1.2,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2202,
+    0.14
+   ],
+   [
+    0.8412,
+    0.1797
+   ],
+   [
+    0.7849,
+    0.8238
+   ],
+   [
+    0.1577,
+    0.8059
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page032",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 1.2,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2154,
+    0.1285
+   ],
+   [
+    0.8404,
+    0.1439
+   ],
+   [
+    0.7829,
+    0.8815
+   ],
+   [
+    0.1443,
+    0.8563
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page033",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 1.2,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1458,
+    0.1364
+   ],
+   [
+    0.8841,
+    0.1392
+   ],
+   [
+    0.8496,
+    0.8942
+   ],
+   [
+    0.1402,
+    0.8632
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page034",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 1.2,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1384,
+    0.167
+   ],
+   [
+    0.7864,
+    0.0954
+   ],
+   [
+    0.894,
+    0.8533
+   ],
+   [
+    0.2218,
+    0.8788
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page035",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 1.2,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0712,
+    0.1768
+   ],
+   [
+    0.8311,
+    0.1094
+   ],
+   [
+    0.923,
+    0.8413
+   ],
+   [
+    0.1779,
+    0.8886
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page036",
+  "category": "doc",
+  "lighting": "shadow_lr",
+  "blur": 1.2,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.119,
+    0.192
+   ],
+   [
+    0.7389,
+    0.1394
+   ],
+   [
+    0.8756,
+    0.7951
+   ],
+   [
+    0.2256,
+    0.8487
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page037",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 2.2,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1811,
+    0.1371
+   ],
+   [
+    0.9061,
+    0.1845
+   ],
+   [
+    0.7806,
+    0.8499
+   ],
+   [
+    0.0911,
+    0.7778
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page038",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 2.2,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1147,
+    0.1403
+   ],
+   [
+    0.8412,
+    0.0898
+   ],
+   [
+    0.8848,
+    0.9027
+   ],
+   [
+    0.1773,
+    0.9234
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page039",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 2.2,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1654,
+    0.1437
+   ],
+   [
+    0.7522,
+    0.107
+   ],
+   [
+    0.8537,
+    0.8631
+   ],
+   [
+    0.2241,
+    0.9049
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page040",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 2.2,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.213,
+    0.1159
+   ],
+   [
+    0.9105,
+    0.1724
+   ],
+   [
+    0.8113,
+    0.8637
+   ],
+   [
+    0.0966,
+    0.8041
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page041",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1586,
+    0.1062
+   ],
+   [
+    0.8533,
+    0.1324
+   ],
+   [
+    0.8388,
+    0.8791
+   ],
+   [
+    0.1388,
+    0.8713
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page042",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2411,
+    0.0986
+   ],
+   [
+    0.8538,
+    0.124
+   ],
+   [
+    0.7665,
+    0.9112
+   ],
+   [
+    0.1249,
+    0.8572
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page043",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1641,
+    0.1462
+   ],
+   [
+    0.8511,
+    0.1314
+   ],
+   [
+    0.8565,
+    0.8492
+   ],
+   [
+    0.1289,
+    0.8561
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page044",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2271,
+    0.1622
+   ],
+   [
+    0.837,
+    0.1793
+   ],
+   [
+    0.8039,
+    0.8667
+   ],
+   [
+    0.1431,
+    0.8204
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page045",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1563,
+    0.155
+   ],
+   [
+    0.8053,
+    0.1482
+   ],
+   [
+    0.8181,
+    0.8257
+   ],
+   [
+    0.1724,
+    0.8418
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page046",
+  "category": "doc_table",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1096,
+    0.1781
+   ],
+   [
+    0.7835,
+    0.1289
+   ],
+   [
+    0.8626,
+    0.814
+   ],
+   [
+    0.1921,
+    0.8468
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page047",
+  "category": "doc_table",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0754,
+    0.1918
+   ],
+   [
+    0.8264,
+    0.1169
+   ],
+   [
+    0.9293,
+    0.8202
+   ],
+   [
+    0.1587,
+    0.8766
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page048",
+  "category": "doc_table",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1136,
+    0.1641
+   ],
+   [
+    0.8144,
+    0.1107
+   ],
+   [
+    0.8834,
+    0.833
+   ],
+   [
+    0.164,
+    0.8641
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page049",
+  "category": "doc_table",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2409,
+    0.1186
+   ],
+   [
+    0.8584,
+    0.1497
+   ],
+   [
+    0.77,
+    0.9011
+   ],
+   [
+    0.1197,
+    0.8338
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page050",
+  "category": "doc_table",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.142,
+    0.1142
+   ],
+   [
+    0.8385,
+    0.0852
+   ],
+   [
+    0.8917,
+    0.8714
+   ],
+   [
+    0.1688,
+    0.8948
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page051",
+  "category": "doc_table",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2654,
+    0.0923
+   ],
+   [
+    0.8392,
+    0.114
+   ],
+   [
+    0.7389,
+    0.8872
+   ],
+   [
+    0.1465,
+    0.8496
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page052",
+  "category": "doc_table",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1859,
+    0.17
+   ],
+   [
+    0.7843,
+    0.155
+   ],
+   [
+    0.7926,
+    0.8188
+   ],
+   [
+    0.2146,
+    0.8166
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page053",
+  "category": "doc_table",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1161,
+    0.1655
+   ],
+   [
+    0.8003,
+    0.1231
+   ],
+   [
+    0.9048,
+    0.8103
+   ],
+   [
+    0.1539,
+    0.8449
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page054",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2149,
+    0.1053
+   ],
+   [
+    0.8828,
+    0.167
+   ],
+   [
+    0.7742,
+    0.9211
+   ],
+   [
+    0.117,
+    0.8503
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page055",
+  "category": "doc_table",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1493,
+    0.0937
+   ],
+   [
+    0.9166,
+    0.1197
+   ],
+   [
+    0.8325,
+    0.9003
+   ],
+   [
+    0.1034,
+    0.8655
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page056",
+  "category": "doc_photo",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0656,
+    0.1387
+   ],
+   [
+    0.8281,
+    0.0588
+   ],
+   [
+    0.9208,
+    0.8953
+   ],
+   [
+    0.1791,
+    0.929
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page057",
+  "category": "doc_photo",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.132,
+    0.11
+   ],
+   [
+    0.8508,
+    0.0988
+   ],
+   [
+    0.8705,
+    0.9171
+   ],
+   [
+    0.1286,
+    0.8921
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page058",
+  "category": "doc_photo",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1623,
+    0.122
+   ],
+   [
+    0.7787,
+    0.0797
+   ],
+   [
+    0.8325,
+    0.9022
+   ],
+   [
+    0.1934,
+    0.9062
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page059",
+  "category": "doc_photo",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1798,
+    0.0729
+   ],
+   [
+    0.9426,
+    0.1347
+   ],
+   [
+    0.8341,
+    0.9241
+   ],
+   [
+    0.0463,
+    0.8576
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page060",
+  "category": "doc_photo",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0936,
+    0.1308
+   ],
+   [
+    0.8207,
+    0.0693
+   ],
+   [
+    0.9059,
+    0.8707
+   ],
+   [
+    0.1588,
+    0.9223
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page061",
+  "category": "doc_photo",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1753,
+    0.1097
+   ],
+   [
+    0.7844,
+    0.1071
+   ],
+   [
+    0.8255,
+    0.8741
+   ],
+   [
+    0.2112,
+    0.8833
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page062",
+  "category": "doc_photo",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1539,
+    0.1542
+   ],
+   [
+    0.816,
+    0.1166
+   ],
+   [
+    0.8662,
+    0.8454
+   ],
+   [
+    0.1818,
+    0.8406
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page063",
+  "category": "doc_photo",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1242,
+    0.1677
+   ],
+   [
+    0.8661,
+    0.1619
+   ],
+   [
+    0.8635,
+    0.8348
+   ],
+   [
+    0.1351,
+    0.8434
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page064",
+  "category": "doc_photo",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2136,
+    0.1652
+   ],
+   [
+    0.8647,
+    0.1924
+   ],
+   [
+    0.8098,
+    0.8476
+   ],
+   [
+    0.115,
+    0.8063
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page065",
+  "category": "doc_photo",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0711,
+    0.1864
+   ],
+   [
+    0.8008,
+    0.1125
+   ],
+   [
+    0.9253,
+    0.8294
+   ],
+   [
+    0.1736,
+    0.893
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page066",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2099,
+    0.1694
+   ],
+   [
+    0.8319,
+    0.1733
+   ],
+   [
+    0.8169,
+    0.8326
+   ],
+   [
+    0.1615,
+    0.8191
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page067",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1631,
+    0.1508
+   ],
+   [
+    0.8532,
+    0.1666
+   ],
+   [
+    0.8246,
+    0.8675
+   ],
+   [
+    0.1421,
+    0.8343
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page068",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2197,
+    0.1255
+   ],
+   [
+    0.8808,
+    0.1634
+   ],
+   [
+    0.8111,
+    0.8854
+   ],
+   [
+    0.1048,
+    0.8191
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page069",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1259,
+    0.1443
+   ],
+   [
+    0.799,
+    0.1024
+   ],
+   [
+    0.8874,
+    0.8528
+   ],
+   [
+    0.1937,
+    0.8822
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page070",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2569,
+    0.1133
+   ],
+   [
+    0.8691,
+    0.1582
+   ],
+   [
+    0.7462,
+    0.9013
+   ],
+   [
+    0.1381,
+    0.8361
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page071",
+  "category": "receipt",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0798,
+    0.1222
+   ],
+   [
+    0.8256,
+    0.0827
+   ],
+   [
+    0.8914,
+    0.8706
+   ],
+   [
+    0.1682,
+    0.8952
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page072",
+  "category": "receipt",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1899,
+    0.1003
+   ],
+   [
+    0.8826,
+    0.1068
+   ],
+   [
+    0.8316,
+    0.9266
+   ],
+   [
+    0.1145,
+    0.8779
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page073",
+  "category": "receipt",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1331,
+    0.1324
+   ],
+   [
+    0.9111,
+    0.1349
+   ],
+   [
+    0.8953,
+    0.8793
+   ],
+   [
+    0.1225,
+    0.8661
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page074",
+  "category": "receipt",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1551,
+    0.1291
+   ],
+   [
+    0.7348,
+    0.0785
+   ],
+   [
+    0.8521,
+    0.8894
+   ],
+   [
+    0.2413,
+    0.9087
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page075",
+  "category": "receipt",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.226,
+    0.1141
+   ],
+   [
+    0.8637,
+    0.1287
+   ],
+   [
+    0.7786,
+    0.8893
+   ],
+   [
+    0.1201,
+    0.8559
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page076",
+  "category": "receipt",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.152,
+    0.1615
+   ],
+   [
+    0.7496,
+    0.1417
+   ],
+   [
+    0.8234,
+    0.872
+   ],
+   [
+    0.2309,
+    0.8779
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page077",
+  "category": "receipt",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1261,
+    0.1914
+   ],
+   [
+    0.7624,
+    0.1351
+   ],
+   [
+    0.8848,
+    0.8174
+   ],
+   [
+    0.2204,
+    0.8774
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page078",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2177,
+    0.1659
+   ],
+   [
+    0.8585,
+    0.1718
+   ],
+   [
+    0.8138,
+    0.8539
+   ],
+   [
+    0.1276,
+    0.8233
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page079",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2536,
+    0.1509
+   ],
+   [
+    0.8537,
+    0.1838
+   ],
+   [
+    0.7686,
+    0.8633
+   ],
+   [
+    0.1442,
+    0.7938
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page080",
+  "category": "receipt",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0965,
+    0.194
+   ],
+   [
+    0.8096,
+    0.1136
+   ],
+   [
+    0.9173,
+    0.8462
+   ],
+   [
+    0.1882,
+    0.8877
+   ]
+  ],
+  "refW": 400,
+  "refH": 800
+ },
+ {
+  "id": "page081",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1122,
+    0.1448
+   ],
+   [
+    0.9372,
+    0.1867
+   ],
+   [
+    0.8961,
+    0.8703
+   ],
+   [
+    0.0604,
+    0.7848
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page082",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.165,
+    0.1828
+   ],
+   [
+    0.879,
+    0.2472
+   ],
+   [
+    0.8477,
+    0.8052
+   ],
+   [
+    0.1155,
+    0.709
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page083",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1423,
+    0.2084
+   ],
+   [
+    0.8682,
+    0.1623
+   ],
+   [
+    0.8894,
+    0.7905
+   ],
+   [
+    0.1377,
+    0.8213
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page084",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1501,
+    0.1746
+   ],
+   [
+    0.8323,
+    0.1771
+   ],
+   [
+    0.8291,
+    0.8062
+   ],
+   [
+    0.1386,
+    0.7764
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page085",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.0972,
+    0.267
+   ],
+   [
+    0.8934,
+    0.1542
+   ],
+   [
+    0.9411,
+    0.7574
+   ],
+   [
+    0.1105,
+    0.8634
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page086",
+  "category": "id_card",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1148,
+    0.1511
+   ],
+   [
+    0.9106,
+    0.1216
+   ],
+   [
+    0.9129,
+    0.8902
+   ],
+   [
+    0.107,
+    0.8912
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page087",
+  "category": "id_card",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1374,
+    0.1475
+   ],
+   [
+    0.9078,
+    0.2414
+   ],
+   [
+    0.867,
+    0.8446
+   ],
+   [
+    0.0623,
+    0.7153
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page088",
+  "category": "id_card",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.0688,
+    0.2184
+   ],
+   [
+    0.9298,
+    0.1797
+   ],
+   [
+    0.9296,
+    0.7843
+   ],
+   [
+    0.0746,
+    0.8035
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page089",
+  "category": "id_card",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1276,
+    0.1895
+   ],
+   [
+    0.8351,
+    0.1113
+   ],
+   [
+    0.8947,
+    0.8238
+   ],
+   [
+    0.1314,
+    0.8806
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page090",
+  "category": "id_card",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1378,
+    0.2207
+   ],
+   [
+    0.8275,
+    0.0929
+   ],
+   [
+    0.8813,
+    0.7947
+   ],
+   [
+    0.1722,
+    0.8769
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page091",
+  "category": "id_card",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1088,
+    0.1642
+   ],
+   [
+    0.933,
+    0.1937
+   ],
+   [
+    0.912,
+    0.859
+   ],
+   [
+    0.064,
+    0.8137
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page092",
+  "category": "id_card",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1388,
+    0.1739
+   ],
+   [
+    0.8482,
+    0.1264
+   ],
+   [
+    0.8776,
+    0.8613
+   ],
+   [
+    0.1366,
+    0.8592
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page093",
+  "category": "id_card",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1388,
+    0.0893
+   ],
+   [
+    0.9124,
+    0.1978
+   ],
+   [
+    0.8711,
+    0.9188
+   ],
+   [
+    0.0719,
+    0.7727
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page094",
+  "category": "id_card",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1211,
+    0.1026
+   ],
+   [
+    0.9344,
+    0.1641
+   ],
+   [
+    0.8942,
+    0.9105
+   ],
+   [
+    0.0638,
+    0.8216
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page095",
+  "category": "id_card",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1114,
+    0.1673
+   ],
+   [
+    0.8177,
+    0.1095
+   ],
+   [
+    0.8594,
+    0.8235
+   ],
+   [
+    0.1584,
+    0.8667
+   ]
+  ],
+  "refW": 400,
+  "refH": 252
+ },
+ {
+  "id": "page096",
+  "category": "book",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.166,
+    0.131
+   ],
+   [
+    0.8688,
+    0.2102
+   ],
+   [
+    0.8282,
+    0.9015
+   ],
+   [
+    0.119,
+    0.7897
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page097",
+  "category": "book",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1441,
+    0.206
+   ],
+   [
+    0.8428,
+    0.231
+   ],
+   [
+    0.8413,
+    0.8314
+   ],
+   [
+    0.1291,
+    0.7597
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page098",
+  "category": "book",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1257,
+    0.2342
+   ],
+   [
+    0.8277,
+    0.139
+   ],
+   [
+    0.8516,
+    0.7966
+   ],
+   [
+    0.1456,
+    0.83
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page099",
+  "category": "book",
+  "lighting": "even",
+  "blur": 0,
+  "background": "white",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1235,
+    0.1474
+   ],
+   [
+    0.9025,
+    0.2207
+   ],
+   [
+    0.8754,
+    0.8868
+   ],
+   [
+    0.0856,
+    0.7784
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page100",
+  "category": "book",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "fabric",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1857,
+    0.1528
+   ],
+   [
+    0.8768,
+    0.2648
+   ],
+   [
+    0.8161,
+    0.8712
+   ],
+   [
+    0.1207,
+    0.72
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page101",
+  "category": "book",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "fabric",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1519,
+    0.2469
+   ],
+   [
+    0.8366,
+    0.1899
+   ],
+   [
+    0.8589,
+    0.7597
+   ],
+   [
+    0.1548,
+    0.7909
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page102",
+  "category": "book",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.125,
+    0.2565
+   ],
+   [
+    0.8455,
+    0.1578
+   ],
+   [
+    0.8723,
+    0.7463
+   ],
+   [
+    0.1758,
+    0.8408
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page103",
+  "category": "book",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1047,
+    0.1992
+   ],
+   [
+    0.8289,
+    0.0775
+   ],
+   [
+    0.8926,
+    0.7974
+   ],
+   [
+    0.172,
+    0.9144
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page104",
+  "category": "book",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1448,
+    0.2284
+   ],
+   [
+    0.8305,
+    0.2111
+   ],
+   [
+    0.844,
+    0.7773
+   ],
+   [
+    0.1292,
+    0.7721
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page105",
+  "category": "book",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.0953,
+    0.1964
+   ],
+   [
+    0.8896,
+    0.0847
+   ],
+   [
+    0.9394,
+    0.8281
+   ],
+   [
+    0.1288,
+    0.9027
+   ]
+  ],
+  "refW": 400,
+  "refH": 278
+ },
+ {
+  "id": "page106",
+  "category": "board",
+  "lighting": "even",
+  "blur": 0,
+  "background": "fabric",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1109,
+    0.1003
+   ],
+   [
+    0.9092,
+    0.1498
+   ],
+   [
+    0.8835,
+    0.8966
+   ],
+   [
+    0.0749,
+    0.824
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page107",
+  "category": "board",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1138,
+    0.1891
+   ],
+   [
+    0.8664,
+    0.193
+   ],
+   [
+    0.8761,
+    0.8564
+   ],
+   [
+    0.118,
+    0.8307
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page108",
+  "category": "board",
+  "lighting": "even",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1431,
+    0.1312
+   ],
+   [
+    0.8652,
+    0.1142
+   ],
+   [
+    0.8866,
+    0.877
+   ],
+   [
+    0.1253,
+    0.878
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page109",
+  "category": "board",
+  "lighting": "even",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1415,
+    0.2279
+   ],
+   [
+    0.7901,
+    0.1138
+   ],
+   [
+    0.8755,
+    0.8059
+   ],
+   [
+    0.1816,
+    0.8799
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page110",
+  "category": "board",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1335,
+    0.2397
+   ],
+   [
+    0.8164,
+    0.1494
+   ],
+   [
+    0.8598,
+    0.7958
+   ],
+   [
+    0.1585,
+    0.8411
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page111",
+  "category": "board",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "dark",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1273,
+    0.2226
+   ],
+   [
+    0.8102,
+    0.122
+   ],
+   [
+    0.8822,
+    0.8247
+   ],
+   [
+    0.1621,
+    0.8843
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page112",
+  "category": "board",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1478,
+    0.1783
+   ],
+   [
+    0.8786,
+    0.1732
+   ],
+   [
+    0.8687,
+    0.8179
+   ],
+   [
+    0.1078,
+    0.8159
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page113",
+  "category": "board",
+  "lighting": "shadow_lr",
+  "blur": 0,
+  "background": "fabric",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1252,
+    0.2354
+   ],
+   [
+    0.8402,
+    0.1514
+   ],
+   [
+    0.8746,
+    0.7461
+   ],
+   [
+    0.1277,
+    0.804
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page114",
+  "category": "board",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "wood",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.1771,
+    0.1392
+   ],
+   [
+    0.8426,
+    0.158
+   ],
+   [
+    0.8348,
+    0.9
+   ],
+   [
+    0.1399,
+    0.8305
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page115",
+  "category": "board",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "blue",
+  "width": 1280,
+  "height": 960,
+  "corners": [
+   [
+    0.152,
+    0.2238
+   ],
+   [
+    0.8155,
+    0.1376
+   ],
+   [
+    0.8776,
+    0.7755
+   ],
+   [
+    0.1626,
+    0.8304
+   ]
+  ],
+  "refW": 400,
+  "refH": 236
+ },
+ {
+  "id": "page116",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2212,
+    0.1356
+   ],
+   [
+    0.826,
+    0.1567
+   ],
+   [
+    0.7823,
+    0.8757
+   ],
+   [
+    0.1239,
+    0.8227
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page117",
+  "category": "doc",
+  "lighting": "shadow_diag",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.0989,
+    0.1331
+   ],
+   [
+    0.7905,
+    0.0617
+   ],
+   [
+    0.8879,
+    0.8877
+   ],
+   [
+    0.1922,
+    0.9251
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page118",
+  "category": "doc",
+  "lighting": "lowlight",
+  "blur": 0,
+  "background": "wood",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.1439,
+    0.1598
+   ],
+   [
+    0.8632,
+    0.1567
+   ],
+   [
+    0.8817,
+    0.8234
+   ],
+   [
+    0.1021,
+    0.7957
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page119",
+  "category": "doc",
+  "lighting": "even",
+  "blur": 1.2,
+  "background": "fabric",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2434,
+    0.1463
+   ],
+   [
+    0.8541,
+    0.1825
+   ],
+   [
+    0.7736,
+    0.8337
+   ],
+   [
+    0.1494,
+    0.7792
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ },
+ {
+  "id": "page120",
+  "category": "doc",
+  "lighting": "glare",
+  "blur": 0,
+  "background": "blue",
+  "width": 960,
+  "height": 1280,
+  "corners": [
+   [
+    0.2282,
+    0.1141
+   ],
+   [
+    0.8246,
+    0.1239
+   ],
+   [
+    0.7714,
+    0.8625
+   ],
+   [
+    0.1716,
+    0.8347
+   ]
+  ],
+  "refW": 400,
+  "refH": 566
+ }
+]

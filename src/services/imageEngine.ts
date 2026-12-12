@@ -14,9 +14,9 @@ import {
 } from './scanWorkerClient';
 
 export const QUALITY_CONFIG: Record<ScanQuality, { maxWidth: number; jpegQuality: number }> = {
-  eco: { maxWidth: 960, jpegQuality: 0.58 },
-  balanced: { maxWidth: 1440, jpegQuality: 0.78 },
-  hd: { maxWidth: 2048, jpegQuality: 0.9 },
+  eco: { maxWidth: 1280, jpegQuality: 0.72 },
+  balanced: { maxWidth: 1800, jpegQuality: 0.85 },
+  hd: { maxWidth: 2048, jpegQuality: 0.92 },
 };
 
 export interface CornerPoint {
@@ -24,12 +24,203 @@ export interface CornerPoint {
   y: number; // normalized 0..1
 }
 
-export function loadImageElement(src: string): Promise<HTMLImageElement> {
+/**
+ * Decode an image once, honouring EXIF orientation, so downstream canvas
+ * drawing always sees upright pixels whose dimensions match the painted
+ * size. Primary path is createImageBitmap({imageOrientation:'from-image'});
+ * falls back to a plain HTMLImageElement. Returned bitmaps carry
+ * naturalWidth/naturalHeight shims for existing call sites.
+ */
+export async function loadImageElement(src: string): Promise<HTMLImageElement> {
+  if (typeof createImageBitmap === 'function') {
+    let bmp: ImageBitmap | null = null;
+    try {
+      const blob = await (await fetch(src)).blob();
+      bmp = await createImageBitmap(blob, {
+        imageOrientation: 'from-image',
+      } as ImageBitmapOptions);
+      const shim = bmp as unknown as HTMLImageElement & { naturalWidth: number; naturalHeight: number };
+      Object.defineProperties(shim, {
+        naturalWidth: { value: bmp.width, configurable: true },
+        naturalHeight: { value: bmp.height, configurable: true },
+      });
+      return shim;
+    } catch {
+      // Fall through to <img> (HEIC on Chromium, SVG quirks, tainted CORS, ...).
+      // Close a created-but-unreturned bitmap so its backing store is not leaked.
+      bmp?.close();
+    }
+  }
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
+    img.src = src;
+  });
+}
+
+function readJpegExifOrientation(bytes: Uint8Array): number {
+  // Walk JPEG markers to APP1 Exif, then TIFF IFD0 tag 0x0112. Returns 1..8 (default 1).
+  try {
+    if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return 1;
+    let off = 2;
+    while (off + 4 <= bytes.length) {
+      if (bytes[off] !== 0xff) break;
+      const marker = bytes[off + 1];
+      if (marker === 0xda || marker === 0xd9) break; // SOS / EOI
+      const len = (bytes[off + 2] << 8) | bytes[off + 3];
+      if (len < 2) break;
+      const segStart = off + 4;
+      if (marker === 0xe1 && len >= 8) {
+        const sig = String.fromCharCode(...bytes.subarray(segStart, segStart + 4));
+        if (sig === 'Exif') {
+          const tiff = segStart + 6;
+          const little = bytes[tiff] === 0x49 && bytes[tiff + 1] === 0x49;
+          const u16 = (o: number) =>
+            little ? bytes[o] | (bytes[o + 1] << 8) : (bytes[o] << 8) | bytes[o + 1];
+          const u32 = (o: number) =>
+            little
+              ? bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24)
+              : (bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3];
+          if (u16(tiff + 2) !== 42) return 1;
+          const ifd0 = tiff + u32(tiff + 4);
+          const count = u16(ifd0);
+          for (let i = 0; i < count; i++) {
+            const entry = ifd0 + 2 + i * 12;
+            if (u16(entry) === 0x0112) {
+              const v = u16(entry + 8);
+              return v >= 1 && v <= 8 ? v : 1;
+            }
+          }
+          return 1;
+        }
+      }
+      off += 2 + len;
+    }
+  } catch {
+    return 1;
+  }
+  return 1;
+}
+
+function drawWithExifCorrection(
+  ctx: CanvasRenderingContext2D,
+  src: CanvasImageSource,
+  rawW: number,
+  rawH: number,
+  o: number,
+): void {
+  switch (o) {
+    case 2: ctx.transform(-1, 0, 0, 1, rawW, 0); break;
+    case 3: ctx.transform(-1, 0, 0, -1, rawW, rawH); break;
+    case 4: ctx.transform(1, 0, 0, -1, 0, rawH); break;
+    case 5: ctx.transform(0, 1, 1, 0, 0, 0); break;
+    case 6: ctx.transform(0, 1, -1, 0, rawH, 0); break;
+    case 7: ctx.transform(0, -1, -1, 0, rawH, rawW); break;
+    case 8: ctx.transform(0, -1, 1, 0, 0, rawW); break;
+    default: break;
+  }
+  ctx.drawImage(src, 0, 0, rawW, rawH);
+}
+
+/**
+ * Normalize an uploaded file/blob to an upright, EXIF-free JPEG dataURL.
+ * Call this ONCE at ingest (gallery/camera imports) so every downstream
+ * consumer can trust naturalWidth/Height === drawn pixels.
+ */
+export async function normalizeImageBlobToDataUrl(blob: Blob, quality = 0.9): Promise<string> {
+  const head = new Uint8Array(await blob.slice(0, 1024 * 1024).arrayBuffer().catch(() => new ArrayBuffer(0)));
+  const orientation = readJpegExifOrientation(head);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d')!;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(blob, {
+        imageOrientation: 'from-image',
+      } as ImageBitmapOptions);
+      try {
+        // Cap long side at 2560px: the raw is persisted in the draft queue
+        // (raw+processed per page) and the warp already caps its source at
+        // 2560, so full-resolution raws only burn IndexedDB quota.
+        const capScale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+        canvas.width = Math.max(1, Math.round(bmp.width * capScale));
+        canvas.height = Math.max(1, Math.round(bmp.height * capScale));
+        ctx.resetTransform();
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', quality);
+      } finally {
+        bmp.close();
+        canvas.width = 1;
+        canvas.height = 1;
+      }
+    } catch {
+      // fall through to manual correction
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    // Plain <img> on purpose: loadImageElement would apply EXIF orientation
+    // via createImageBitmap and the manual correction below would then
+    // rotate a second time. Here the manual transform is the single
+    // authority (legacy engines draw raw pixels through drawImage).
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = (err) => reject(err);
+      i.src = url;
+    });
+    const rawW = img.naturalWidth || 1;
+    const rawH = img.naturalHeight || 1;
+    const swap = orientation >= 5;
+    canvas.width = swap ? rawH : rawW;
+    canvas.height = swap ? rawW : rawH;
+    ctx.resetTransform();
+    drawWithExifCorrection(ctx, img, rawW, rawH, orientation);
+    ctx.resetTransform();
+    // Cap long side at 2560px (matches primary path + warp source cap).
+    const capScale = Math.min(1, 2560 / Math.max(canvas.width, canvas.height));
+    if (capScale < 1) {
+      const capped = document.createElement('canvas');
+      capped.width = Math.max(1, Math.round(canvas.width * capScale));
+      capped.height = Math.max(1, Math.round(canvas.height * capScale));
+      capped.getContext('2d')!.drawImage(canvas, 0, 0, capped.width, capped.height);
+      return capped.toDataURL('image/jpeg', quality);
+    }
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = 1;
+    canvas.height = 1;
+  }
+}
+
+/**
+ * Lightweight dimension probe for dims-only reads: uses a plain Image
+ * element instead of a full createImageBitmap decode (which leaked GPU
+ * backing store at every call site that only needed two numbers).
+ * Never rejects; falls back to 800x1000.
+ */
+export async function probeImageSize(src: string): Promise<{ width: number; height: number }> {
+  // EXIF-oriented dims (matching what loadImageElement will draw), so ratio
+  // consumers (stitch layout) never mix raw probe ratios with oriented pixels.
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const blob = await (await fetch(src)).blob();
+      const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+      const size = { width: bmp.width || 800, height: bmp.height || 1000 };
+      bmp.close();
+      return size;
+    } catch {
+      // fall through to plain <img>
+    }
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth || 800, height: img.naturalHeight || 1000 });
+    img.onerror = () => resolve({ width: 800, height: 1000 });
     img.src = src;
   });
 }
@@ -68,8 +259,12 @@ export async function autoDetectImageCorners(
   src: string
 ): Promise<{ corners: [CornerPoint, CornerPoint, CornerPoint, CornerPoint]; confidence: number }> {
   const img = await loadImageElement(src);
-  const w = 160;
-  const h = Math.max(90, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w));
+  const iw = Math.max(1, img.naturalWidth || 800);
+  const ih = Math.max(1, img.naturalHeight || 1000);
+  // Fit longest side to 320px, preserving aspect exactly (no floors).
+  const scale = Math.min(1, 320 / Math.max(iw, ih));
+  const w = Math.max(8, Math.round(iw * scale));
+  const h = Math.max(8, Math.round(ih * scale));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -81,7 +276,7 @@ export async function autoDetectImageCorners(
   return runDetectQuadWorker(rgba, w, h);
 }
 
-export type AspectSnapPreset = 'free' | 'A4' | 'F4' | 'ktp';
+export type AspectSnapPreset = 'free' | 'A4' | 'F4' | 'ktp' | '16x9';
 
 export async function warpPerspective4Corners(
   src: string,
@@ -91,65 +286,125 @@ export async function warpPerspective4Corners(
   aspectSnap: AspectSnapPreset = 'free'
 ): Promise<string> {
   const img = await loadImageElement(src);
-  const sw = img.naturalWidth || 800;
-  const sh = img.naturalHeight || 1000;
+  const origW = img.naturalWidth || 800;
+  const origH = img.naturalHeight || 1000;
+
+  // Cap the warp SOURCE (gallery files can be 6000px) before getImageData.
+  // Corners are normalized, so they stay valid after this uniform scale.
+  const srcScale = Math.min(1, 2560 / Math.max(origW, origH));
+  const sw = Math.max(2, Math.round(origW * srcScale));
+  const sh = Math.max(2, Math.round(origH * srcScale));
 
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = sw;
   srcCanvas.height = sh;
   const sctx = srcCanvas.getContext('2d')!;
-  sctx.drawImage(img, 0, 0);
+  sctx.drawImage(img, 0, 0, sw, sh);
   const srcData = sctx.getImageData(0, 0, sw, sh).data;
 
-  const tl = { x: corners[0].x * sw, y: corners[0].y * sh };
-  const tr = { x: corners[1].x * sw, y: corners[1].y * sh };
-  const br = { x: corners[2].x * sw, y: corners[2].y * sh };
-  const bl = { x: corners[3].x * sw, y: corners[3].y * sh };
+  const pt = (c: CornerPoint) => ({ x: c.x * (sw - 1), y: c.y * (sh - 1) });
+  const tl = pt(corners[0]);
+  const tr = pt(corners[1]);
+  const br = pt(corners[2]);
+  const bl = pt(corners[3]);
 
   const topW = Math.hypot(tr.x - tl.x, tr.y - tl.y);
   const botW = Math.hypot(br.x - bl.x, br.y - bl.y);
   const leftH = Math.hypot(bl.x - tl.x, bl.y - tl.y);
   const rightH = Math.hypot(br.x - tr.x, br.y - tr.y);
 
-  let outW = Math.max(240, Math.round((topW + botW) / 2));
-  let outH = Math.max(240, Math.round((leftH + rightH) / 2));
+  // Output size from MAX edge lengths (never averaged, never stretched):
+  // averaging discards resolution under strong perspective.
+  let outW = Math.max(2, Math.round(Math.max(topW, botW)));
+  let outH = Math.max(2, Math.round(Math.max(leftH, rightH)));
 
-  if (aspectSnap === 'A4') {
-    outH = Math.round(outW * 1.4142);
-  } else if (aspectSnap === 'F4') {
-    outH = Math.round(outW * 1.5349);
-  } else if (aspectSnap === 'ktp') {
-    outW = Math.max(outW, outH);
-    outH = Math.round(outW / 1.5858);
+  // Orientation / KTP are applied by ROTATING the corner tuple (true pixel
+  // rotation), never by resizing the canvas anisotropically.
+  let warpCorners: [CornerPoint, CornerPoint, CornerPoint, CornerPoint] = corners;
+  const rotateCW = (cs: [CornerPoint, CornerPoint, CornerPoint, CornerPoint]) =>
+    [cs[3], cs[0], cs[1], cs[2]] as [CornerPoint, CornerPoint, CornerPoint, CornerPoint];
+
+  const wantsLandscape =
+    aspectSnap === 'ktp' || orientation === 'horizontal';
+  const wantsPortrait = orientation === 'vertical';
+  if ((wantsLandscape && outH > outW) || (wantsPortrait && outW > outH)) {
+    warpCorners = rotateCW(warpCorners);
+    [outW, outH] = [outH, outW];
   }
 
-  if (orientation === 'horizontal' && outH > outW) {
-    [outW, outH] = [Math.max(outW, Math.round(outH * 1.15)), Math.min(outH, Math.round(outW * 0.9))];
-  } else if (orientation === 'vertical' && outW > outH) {
-    [outW, outH] = [Math.min(outW, Math.round(outH * 0.9)), Math.max(outH, Math.round(outW * 1.15))];
+  // Aspect snap: preserve orientation + measured area, set long/short ratio.
+  const snapRatio =
+    aspectSnap === 'A4'
+      ? 1.4142
+      : aspectSnap === 'F4'
+        ? 1.5349
+        : aspectSnap === 'ktp'
+          ? 1.5858
+          : aspectSnap === '16x9'
+            ? 1.7778
+            : 0;
+  if (snapRatio > 0) {
+    const area = Math.max(4, outW * outH);
+    const longSide = Math.sqrt(area * snapRatio);
+    const shortSide = Math.sqrt(area / snapRatio);
+    if (outW >= outH) {
+      outW = Math.round(longSide);
+      outH = Math.round(shortSide);
+    } else {
+      outW = Math.round(shortSide);
+      outH = Math.round(longSide);
+    }
   }
 
-  const maxCap = Math.min(1440, QUALITY_CONFIG[quality].maxWidth);
+  const maxCap = QUALITY_CONFIG[quality].maxWidth;
   const capScale = Math.min(1, maxCap / Math.max(outW, outH));
-  outW = Math.max(120, Math.round(outW * capScale));
-  outH = Math.max(120, Math.round(outH * capScale));
+  outW = Math.max(2, Math.round(outW * capScale));
+  outH = Math.max(2, Math.round(outH * capScale));
 
-  const warpedBytes = await runWarpHomographyWorker(srcData, sw, sh, corners, outW, outH);
+  const encodeWarp = async (
+    cs: [CornerPoint, CornerPoint, CornerPoint, CornerPoint],
+    wOut: number,
+    hOut: number,
+  ): Promise<string> => {
+    const warpedBytes = await runWarpHomographyWorker(srcData, sw, sh, cs, wOut, hOut);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = wOut;
+    outCanvas.height = hOut;
+    const octx = outCanvas.getContext('2d')!;
+    const outImg = octx.createImageData(wOut, hOut);
+    outImg.data.set(warpedBytes);
+    octx.putImageData(outImg, 0, 0);
+    const res = outCanvas.toDataURL('image/jpeg', QUALITY_CONFIG[quality].jpegQuality);
+    outCanvas.width = 1;
+    outCanvas.height = 1;
+    return res;
+  };
 
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outW;
-  outCanvas.height = outH;
-  const octx = outCanvas.getContext('2d')!;
-  const outImg = octx.createImageData(outW, outH);
-  outImg.data.set(warpedBytes);
-  octx.putImageData(outImg, 0, 0);
-
-  const res = outCanvas.toDataURL('image/jpeg', QUALITY_CONFIG[quality].jpegQuality);
-  srcCanvas.width = 1;
-  srcCanvas.height = 1;
-  outCanvas.width = 1;
-  outCanvas.height = 1;
-  return res;
+  try {
+    const res = await encodeWarp(warpCorners, outW, outH);
+    srcCanvas.width = 1;
+    srcCanvas.height = 1;
+    return res;
+  } catch {
+    // Degenerate/manual corners: fall back to an inset full-frame warp,
+    // and if even that fails, return the unwarped source untouched.
+    try {
+      const inset: [CornerPoint, CornerPoint, CornerPoint, CornerPoint] = [
+        { x: 0.03, y: 0.03 },
+        { x: 0.97, y: 0.03 },
+        { x: 0.97, y: 0.97 },
+        { x: 0.03, y: 0.97 },
+      ];
+      const res = await encodeWarp(inset, outW, outH);
+      srcCanvas.width = 1;
+      srcCanvas.height = 1;
+      return res;
+    } catch {
+      srcCanvas.width = 1;
+      srcCanvas.height = 1;
+      return src;
+    }
+  }
 }
 
 export async function flattenAnnotationsOnImage(
@@ -165,7 +420,7 @@ export async function flattenAnnotationsOnImage(
   ctx.drawImage(img, 0, 0);
 
   for (const ann of annotations) {
-    if ((ann.kind === 'highlighter' || ann.kind === 'pen') && ann.points && ann.points.length > 1) {
+    if ((ann.kind === 'highlighter' || ann.kind === 'pen') && ann.points && ann.points.length >= 1) {
       ctx.save();
       ctx.beginPath();
       ctx.lineCap = 'round';
@@ -179,6 +434,10 @@ export async function flattenAnnotationsOnImage(
         if (idx === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       });
+      if (ann.points.length === 1) {
+        // Zero-length subpath with round cap paints a dot for tap strokes.
+        ctx.lineTo(ann.points[0].x * canvas.width, ann.points[0].y * canvas.height);
+      }
       ctx.stroke();
       ctx.restore();
     } else if (ann.kind === 'note' && ann.text) {
@@ -216,38 +475,18 @@ export async function scaleAndFilterImage(
   const origW = img.naturalWidth || 800;
   const origH = img.naturalHeight || 1000;
 
-  let effectiveRotation = rotationDeg;
-  if (orientation === 'horizontal' && origH > origW && rotationDeg === 0) {
-    effectiveRotation = 90;
-  } else if (orientation === 'vertical' && origW > origH && rotationDeg === 0) {
-    effectiveRotation = 90;
-  }
+  // Orientation is handled by the warp (true corner rotation) and by the
+  // caller's explicit rotation/fineAngle. It must NEVER force a blind +90
+  // pixel rotation here: aspect alone cannot pick CW vs CCW, and the old
+  // behaviour silently overrode the user's rotation state (first press of
+  // the 90-degree button was a no-op). The parameter is retained for API
+  // compatibility and intentionally unused.
+  void orientation;
+  const effectiveRotation = rotationDeg;
 
   const scale = Math.min(1, cfg.maxWidth / Math.max(origW, origH));
   const w = Math.max(1, Math.round(origW * scale));
   const h = Math.max(1, Math.round(origH * scale));
-
-  const rad = (effectiveRotation * Math.PI) / 180;
-  const absCos = Math.abs(Math.cos(rad));
-  const absSin = Math.abs(Math.sin(rad));
-  const canvasW = Math.max(1, Math.round(w * absCos + h * absSin));
-  const canvasH = Math.max(1, Math.round(w * absSin + h * absCos));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = canvasW;
-  canvas.height = canvasH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return { dataUrl: src, width: w, height: h, bytes: estimateDataUrlBytes(src) };
-  }
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, canvasW, canvasH);
-  ctx.save();
-  ctx.translate(canvasW / 2, canvasH / 2);
-  ctx.rotate(rad);
-  ctx.drawImage(img, -w / 2, -h / 2, w, h);
-  ctx.restore();
 
   const needsPixelPass =
     filter !== 'original' ||
@@ -257,17 +496,49 @@ export async function scaleAndFilterImage(
     (opts.brightness ?? 0) !== 0 ||
     (opts.contrast ?? 1) !== 1;
 
+  // 1) Scale + filter on the UNROTATED rectangle first, so synthetic
+  //    rotation wedges never contaminate WB/shadow/Sauvola statistics.
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = w;
+  workCanvas.height = h;
+  const wctx = workCanvas.getContext('2d');
+  if (!wctx) {
+    return { dataUrl: src, width: w, height: h, bytes: estimateDataUrlBytes(src) };
+  }
+  wctx.drawImage(img, 0, 0, w, h);
+
   if (needsPixelPass) {
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const processedBytes = await runProcessScanWorker(
-      imageData.data,
-      canvas.width,
-      canvas.height,
-      filter,
-      opts
-    );
+    const imageData = wctx.getImageData(0, 0, w, h);
+    const processedBytes = await runProcessScanWorker(imageData.data, w, h, filter, opts);
     imageData.data.set(processedBytes);
-    ctx.putImageData(imageData, 0, 0);
+    wctx.putImageData(imageData, 0, 0);
+  }
+
+  // 2) Rotate the filtered rectangle into its bounding box (white fill only
+  //    affects the wedges, not the document pixels already filtered).
+  const rad = (effectiveRotation * Math.PI) / 180;
+  const normalized = ((effectiveRotation % 360) + 360) % 360;
+  let canvas: HTMLCanvasElement;
+  if (normalized === 0) {
+    canvas = workCanvas;
+  } else {
+    const absCos = Math.abs(Math.cos(rad));
+    const absSin = Math.abs(Math.sin(rad));
+    const canvasW = Math.max(1, Math.round(w * absCos + h * absSin));
+    const canvasH = Math.max(1, Math.round(w * absSin + h * absCos));
+    canvas = document.createElement('canvas');
+    canvas.width = canvasW;
+    canvas.height = canvasH;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.save();
+    ctx.translate(canvasW / 2, canvasH / 2);
+    ctx.rotate(rad);
+    ctx.drawImage(workCanvas, -w / 2, -h / 2, w, h);
+    ctx.restore();
+    workCanvas.width = 1;
+    workCanvas.height = 1;
   }
 
   const dataUrl = canvas.toDataURL('image/jpeg', cfg.jpegQuality);
@@ -297,11 +568,28 @@ export async function buildIdCardSheet(
   const cardH = Math.round(cardW / 1.5858);
   const x = (w - cardW) / 2;
 
+  // Cover-crop into the CR-80 slot (preserve aspect, centre crop) — the old
+  // code stretched the whole frame into 680x429, squashing any input that
+  // was not already card-proportioned (notably the raw back side).
+  const drawCardCover = (cardImg: HTMLImageElement, dx: number, dy: number) => {
+    const iw = Math.max(1, cardImg.naturalWidth || cardW);
+    const ih = Math.max(1, cardImg.naturalHeight || cardH);
+    const s = Math.max(cardW / iw, cardH / ih);
+    const dw = iw * s;
+    const dh = ih * s;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(dx, dy, cardW, cardH);
+    ctx.clip();
+    ctx.drawImage(cardImg, dx + (cardW - dw) / 2, dy + (cardH - dh) / 2, dw, dh);
+    ctx.restore();
+  };
+
   const front = await loadImageElement(frontUrl);
   ctx.strokeStyle = '#d4d4d8';
   ctx.lineWidth = 3;
   ctx.strokeRect(x - 2, 240 - 2, cardW + 4, cardH + 4);
-  ctx.drawImage(front, x, 240, cardW, cardH);
+  drawCardCover(front, x, 240);
 
   ctx.fillStyle = '#52525b';
   ctx.font = '600 22px sans-serif';
@@ -310,7 +598,7 @@ export async function buildIdCardSheet(
   if (backUrl) {
     const back = await loadImageElement(backUrl);
     ctx.strokeRect(x - 2, 820 - 2, cardW + 4, cardH + 4);
-    ctx.drawImage(back, x, 820, cardW, cardH);
+    drawCardCover(back, x, 820);
     ctx.fillText('BACK / BELAKANG', x, 802);
   } else {
     ctx.fillStyle = '#fafafa';
@@ -377,7 +665,7 @@ export async function buildPasFotoSheet(
     const dh = img.naturalHeight * scale;
     sctx.drawImage(img, (pw - dw) / 2, (ph - dh) / 2, dw, dh);
 
-    if (recolorBackdrop && bgColor !== '#FFFFFF') {
+    if (recolorBackdrop) {
       const idata = sctx.getImageData(0, 0, pw, ph);
       const br = parseInt(bgColor.slice(1, 3), 16);
       const bg = parseInt(bgColor.slice(3, 5), 16);
@@ -401,13 +689,15 @@ export async function buildPasFotoSheet(
 
   if (sizePreset === 'mix') {
     ctx.fillText('Pas Foto Combo Print Sheet (4 × 3x4 cm + 4 × 2x3 cm)', 80, 56);
-    const p34 = await renderSinglePortrait(300, 400);
+    // 4 across at reduced size (260x347, pitch 290): the old 300px at pitch
+    // 340 only fit 3 across despite the "4 × 3x4" label.
+    const p34 = await renderSinglePortrait(260, 347);
     const p23 = await renderSinglePortrait(210, 315);
-    for (let c = 0; c < 3; c++) {
-      const px = 80 + c * 340;
+    for (let c = 0; c < 4; c++) {
+      const px = 50 + c * 290;
       const py = 100;
       ctx.drawImage(p34, px, py);
-      drawCropMarks(ctx, px, py, 300, 400);
+      drawCropMarks(ctx, px, py, 260, 347);
     }
     for (let c = 0; c < 4; c++) {
       const px = 80 + c * 260;
@@ -446,7 +736,6 @@ export async function splitBookSpread(src: string, brightenGutter = true): Promi
   const img = await loadImageElement(src);
   const w = img.naturalWidth;
   const h = img.naturalHeight;
-  const halfW = Math.floor(w / 2);
 
   const fullCanvas = document.createElement('canvas');
   fullCanvas.width = w;
@@ -454,16 +743,49 @@ export async function splitBookSpread(src: string, brightenGutter = true): Promi
   const fctx = fullCanvas.getContext('2d')!;
   fctx.drawImage(img, 0, 0);
 
+  // Locate the gutter: darkest smoothed column within +/-15% of centre
+  // (perspective/asymmetric spreads rarely have the spine at exact w/2).
+  let gutterX = Math.floor(w / 2);
+  if (w > 80 && h > 80) {
+    const bandHalf = Math.round(w * 0.15);
+    const x0 = Math.max(0, Math.floor(w / 2) - bandHalf);
+    const x1 = Math.min(w, Math.ceil(w / 2) + bandHalf);
+    const colMean = new Float32Array(x1 - x0);
+    const scan = fctx.getImageData(x0, 0, x1 - x0, h).data;
+    const bandW = x1 - x0;
+    for (let y = 0; y < h; y += 3) {
+      for (let x = 0; x < bandW; x++) {
+        const p = (y * bandW + x) * 4;
+        colMean[x] += 0.299 * scan[p] + 0.587 * scan[p + 1] + 0.114 * scan[p + 2];
+      }
+    }
+    // Smooth with a 15px window then take the darkest column.
+    const win = Math.max(3, Math.round(w * 0.012));
+    let best = Infinity;
+    let bestX = gutterX;
+    for (let x = 0; x < bandW; x++) {
+      let s = 0;
+      let c = 0;
+      for (let k = -win; k <= win; k++) {
+        const xx = x + k;
+        if (xx >= 0 && xx < bandW) { s += colMean[xx]; c++; }
+      }
+      const v = s / Math.max(1, c);
+      if (v < best) { best = v; bestX = x0 + x; }
+    }
+    gutterX = bestX;
+  }
+
   if (brightenGutter && w > 80) {
     // Lift inner 14% binding spine shadow smoothly without harsh seams
     const bandHalf = Math.max(8, Math.round(w * 0.07));
-    const startX = Math.max(0, halfW - bandHalf);
+    const startX = Math.max(0, gutterX - bandHalf);
     const bandW = Math.min(w - startX, bandHalf * 2);
     const idata = fctx.getImageData(startX, 0, bandW, h);
     const d = idata.data;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < bandW; x++) {
-        const distNorm = Math.abs(x - bandHalf) / Math.max(1, bandHalf);
+        const distNorm = Math.abs(x - (gutterX - startX)) / Math.max(1, bandHalf);
         const weight = Math.max(0, 1 - distNorm); // peak 1.0 at crease
         const boost = 1 + weight * 0.34;
         const p = (y * bandW + x) * 4;
@@ -475,6 +797,7 @@ export async function splitBookSpread(src: string, brightenGutter = true): Promi
     fctx.putImageData(idata, startX, 0);
   }
 
+  const halfW = Math.max(1, Math.min(w - 1, gutterX));
   const left = document.createElement('canvas');
   left.width = halfW;
   left.height = h;
@@ -552,21 +875,31 @@ export async function applyTimestampOverlay(
       : `${now.toLocaleDateString()} · ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   const loc = locationLabel.trim() || 'OpenScan Verified Offline';
   const line2 = gpsCoords ? `${loc} · ${gpsCoords}` : loc;
-  const fontSize = Math.max(20, Math.round(canvas.width * 0.028));
+  const pad = Math.max(10, Math.round(canvas.width * 0.015));
+  let fontSize = Math.max(16, Math.round(canvas.width * 0.028));
+  const maxBoxW = Math.max(80, canvas.width - pad * 2);
+  // Shrink the font until the timestamp box fits the canvas width.
+  for (let tries = 0; tries < 8; tries++) {
+    ctx.font = `600 ${fontSize}px monospace`;
+    const need = Math.max(ctx.measureText(stamp).width, ctx.measureText(line2).width) + 32;
+    if (need <= maxBoxW || fontSize <= 12) break;
+    fontSize = Math.max(12, Math.round(fontSize * 0.85));
+  }
+  // Height containment: the box must also fit vertically (short/wide images).
+  const maxFontByHeight = Math.floor((canvas.height - pad * 2) / 2.7);
+  if (maxFontByHeight >= 12 && fontSize > maxFontByHeight) fontSize = maxFontByHeight;
   ctx.font = `600 ${fontSize}px monospace`;
-  const boxW = Math.max(ctx.measureText(stamp).width, ctx.measureText(line2).width) + 32;
+  const boxW = Math.min(maxBoxW, Math.max(ctx.measureText(stamp).width, ctx.measureText(line2).width) + 32);
   const boxH = fontSize * 2.7;
-
-  const pad = 24;
   const bx = corner === 'br' || corner === 'tr' ? Math.max(pad, canvas.width - boxW - pad) : pad;
   const by = corner === 'tl' || corner === 'tr' ? pad : Math.max(pad, canvas.height - boxH - pad);
 
   ctx.fillStyle = 'rgba(11, 11, 11, 0.88)';
   ctx.fillRect(bx, by, boxW, boxH);
   ctx.fillStyle = '#f9f8f9';
-  ctx.fillText(stamp, bx + 16, by + fontSize + 6);
+  ctx.fillText(stamp, bx + 16, by + fontSize + 6, Math.max(10, boxW - 32));
   ctx.fillStyle = '#a3cfff';
-  ctx.fillText(line2, bx + 16, by + fontSize * 2.15);
+  ctx.fillText(line2, bx + 16, by + fontSize * 2.15, Math.max(10, boxW - 32));
 
   return canvas.toDataURL('image/jpeg', 0.85);
 }
@@ -709,28 +1042,40 @@ export async function restorePictureFilter(src: string, sharpenAmount = 0.45, br
 
 export async function stitchLongImage(imageUrls: string[], maxHeightPx = 7600): Promise<string> {
   if (imageUrls.length === 0) return '';
-  const imgs = await Promise.all(imageUrls.map(loadImageElement));
-  const targetWidth = Math.min(1080, Math.max(...imgs.map((i) => i.naturalWidth || 800)));
-  let totalHeight = imgs.reduce(
-    (sum, i) => sum + Math.round((i.naturalHeight / Math.max(1, i.naturalWidth)) * targetWidth),
-    0
-  );
-  const scale = totalHeight > maxHeightPx ? maxHeightPx / totalHeight : 1;
-  const finalW = Math.round(targetWidth * scale);
-  totalHeight = Math.round(totalHeight * scale);
+  // Probe sizes first, then load/draw/close one page at a time so N full-res
+  // bitmaps are never held concurrently (the old Promise.all held them all).
+  const dims = await Promise.all(imageUrls.map(probeImageSize));
+  // Single rounding pass: fix finalW first, compute per-page heights from
+  // it, and size the canvas to their exact sum. (The old two-pass rounding
+  // drifted up to ~1px/page and silently clipped the last page's footer.)
+  let finalW = Math.max(8, Math.min(1080, Math.max(...dims.map((d) => d.width))));
+  const heightsAt = (fw: number) =>
+    dims.map((d) => Math.max(1, Math.round((d.height / Math.max(1, d.width)) * fw)));
+  let pageHeights = heightsAt(finalW);
+  let guard = 0;
+  while (pageHeights.reduce((s, h) => s + h, 0) > maxHeightPx && finalW > 8 && guard++ < 40) {
+    finalW = Math.max(8, Math.floor(finalW * 0.95));
+    pageHeights = heightsAt(finalW);
+  }
+  const totalHeight = pageHeights.reduce((s, h) => s + h, 0);
 
   const canvas = document.createElement('canvas');
   canvas.width = finalW;
-  canvas.height = Math.max(100, totalHeight);
+  canvas.height = Math.max(1, totalHeight);
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   let y = 0;
-  for (const img of imgs) {
-    const dh = Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * finalW);
-    ctx.drawImage(img, 0, y, finalW, dh);
-    y += dh;
+  for (let i = 0; i < imageUrls.length; i++) {
+    const img = await loadImageElement(imageUrls[i]);
+    try {
+      const dh = pageHeights[i];
+      ctx.drawImage(img, 0, y, finalW, dh);
+      y += dh;
+    } finally {
+      (img as unknown as ImageBitmap).close?.();
+    }
   }
   const out = canvas.toDataURL('image/jpeg', 0.82);
   canvas.width = 1;
@@ -743,8 +1088,11 @@ export async function detectCountCamPoints(
   sensitivity = 42
 ): Promise<Array<{ xPct: number; yPct: number }>> {
   const img = await loadImageElement(src);
-  const w = 160;
-  const h = Math.max(80, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * w));
+  const iw = Math.max(1, img.naturalWidth || 800);
+  const ih = Math.max(1, img.naturalHeight || 1000);
+  const fitScale = Math.min(1, 320 / Math.max(iw, ih));
+  const w = Math.max(8, Math.round(iw * fitScale));
+  const h = Math.max(8, Math.round(ih * fitScale));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;

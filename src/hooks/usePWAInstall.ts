@@ -5,52 +5,88 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// Module-level singleton: beforeinstallprompt is a one-shot event that can
+// fire before any hook mounts (mobile shell mounts late behind hydration /
+// lock gates). Capturing it here at module load means later-mounted buttons
+// (e.g. the Account tab's) still see it. The previous per-hook state missed
+// the event and kept a dismissed (single-use) prompt alive, so re-clicking
+// threw an unhandled rejection on a dead button.
+let singletonPrompt: BeforeInstallPromptEvent | null = null;
+let singletonInstalled = false;
+let listenersBound = false;
+const subscribers = new Set<() => void>();
+
+function notifySubscribers(): void {
+  subscribers.forEach((fn) => fn());
+}
+
+function bindGlobalListeners(): void {
+  if (listenersBound || typeof window === 'undefined') return;
+  listenersBound = true;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    singletonPrompt = e as BeforeInstallPromptEvent;
+    notifySubscribers();
+  });
+  window.addEventListener('appinstalled', () => {
+    singletonInstalled = true;
+    singletonPrompt = null;
+    notifySubscribers();
+  });
+}
+
+bindGlobalListeners();
+
+function detectStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+  );
+}
+
+function detectIOS(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = window.navigator.userAgent.toLowerCase();
+  // iPadOS >= 13 reports a desktop Macintosh UA; touch points disambiguate.
+  return /iphone|ipad|ipod/.test(ua) || (ua.includes('macintosh') && navigator.maxTouchPoints > 1);
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
+  const [, setTick] = useState(0);
+  const [isIOS] = useState(detectIOS);
+  const [initialInstalled] = useState(() => singletonInstalled || detectStandalone());
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
-
-    const ua = window.navigator.userAgent.toLowerCase();
-    setIsIOS(/iphone|ipad|ipod/.test(ua));
-
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
+    const fn = () => setTick((v) => v + 1);
+    subscribers.add(fn);
+    fn();
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
+      subscribers.delete(fn);
     };
   }, []);
 
-  const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+  const install = async (): Promise<boolean> => {
+    const promptEvent = singletonPrompt;
+    if (!promptEvent) return false;
+    try {
+      await promptEvent.prompt();
+      const { outcome } = await promptEvent.userChoice;
+      // The prompt is single-use either way: never keep it for a second click.
+      singletonPrompt = null;
+      if (outcome === 'accepted') singletonInstalled = true;
+      notifySubscribers();
+      return outcome === 'accepted';
+    } catch {
+      singletonPrompt = null;
+      notifySubscribers();
+      return false;
     }
-    return false;
   };
 
   return {
-    isInstallable: !!deferredPrompt,
-    isInstalled,
+    isInstallable: !!singletonPrompt,
+    isInstalled: singletonInstalled || initialInstalled,
     isIOS,
     install,
   };

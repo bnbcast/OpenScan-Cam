@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Camera,
   FilePlus2,
   Folder,
   FolderPlus,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import { UI_TEXT } from '../i18n/translations';
 import { formatBytes } from '../services/imageEngine';
-import type { DocumentItem, FolderItem, Language, ToolId } from '../types/app';
+import type { DocumentItem, FolderItem, Language, ScanModeId, ToolId } from '../types/app';
 
 type DateRangeFilter = 'all' | 'today' | 'week' | 'month' | 'year' | 'older';
 type DateBucketKey = 'today' | 'week' | 'month' | 'year' | 'older';
@@ -72,6 +73,7 @@ interface FilesViewProps {
   onPermanentDeleteDocument: (docId: string) => Promise<void>;
   onEmptyTrash: () => Promise<void>;
   onLaunchTool: (toolId: ToolId) => void;
+  onOpenScanner: (mode: ScanModeId) => void;
 }
 
 export const FilesView: React.FC<FilesViewProps> = ({
@@ -90,6 +92,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
   onPermanentDeleteDocument,
   onEmptyTrash,
   onLaunchTool,
+  onOpenScanner,
 }) => {
   const [viewLayout, setViewLayout] = useState<'list' | 'grid'>('list');
   const [sortBy, setSortBy] = useState<'newest' | 'recent' | 'name' | 'size'>('newest');
@@ -216,7 +219,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <img
                 src={doc.thumbDataUrl}
                 alt={doc.title}
-                className="h-12 w-10 object-cover border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
+                className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
               />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center gap-1.5">
@@ -270,7 +273,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <img
               src={doc.thumbDataUrl}
               alt={doc.title}
-              className="h-32 w-full object-cover border border-zinc-100 dark:border-[#1d1d1d]"
+              className="h-32 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d]"
             />
             <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
               {doc.title}
@@ -384,7 +387,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 <img
                   src={doc.thumbDataUrl}
                   alt={doc.title}
-                  className="h-20 w-full object-cover border border-zinc-100 dark:border-[#1d1d1d]"
+                  className="h-20 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d]"
                 />
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
@@ -595,6 +598,18 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 ? 'Belum ada file yang ditambahkan pada rentang waktu ini.'
                 : 'No files added in this time period.'
               : UI_TEXT.files.emptyFolder[language]}
+          {kindFilter !== 'trash' && (
+            <div className="mt-4">
+              <button
+                type="button"
+                onClick={() => onOpenScanner('document')}
+                className="min-h-[44px] px-5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium inline-flex items-center gap-2"
+              >
+                <Camera className="w-4 h-4" />
+                {UI_TEXT.home.scanNow[language]}
+              </button>
+            </div>
+          )}
         </div>
       ) : kindFilter === 'trash' ? (
         <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d] bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d]">
@@ -603,7 +618,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <img
                 src={doc.thumbDataUrl}
                 alt={doc.title}
-                className="h-12 w-10 object-cover border border-zinc-200 dark:border-[#1d1d1d] shrink-0 opacity-75"
+                className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0 opacity-75"
               />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-[#040404] dark:text-[#f9f8f9] truncate">{doc.title}</p>

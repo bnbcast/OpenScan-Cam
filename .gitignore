@@ -1,5 +1,6 @@
 node_modules/
 build/
+dev-dist/
 dist/
 coverage/
 .DS_Store
@@ -7,3 +8,13 @@ coverage/
 .env*
 !.env.example
 .aistudio/artifacts/
+test-corpus/*.png
+test-corpus/*.rgba
+test-corpus/*.refbin
+*.jks
+*.keystore
+keystore.properties
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties

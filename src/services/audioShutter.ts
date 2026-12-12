@@ -9,12 +9,26 @@ function getAudioContext(): AudioContext | null {
     if (!sharedAudioCtx) {
       sharedAudioCtx = new AudioCtx();
     }
-    if (sharedAudioCtx.state === 'suspended') {
+    if (sharedAudioCtx.state === 'suspended' || sharedAudioCtx.state === 'interrupted') {
       sharedAudioCtx.resume().catch(() => {});
     }
     return sharedAudioCtx;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Prime/resume the shared AudioContext from a user gesture (Start Camera,
+ * shutter tap). Without this, sounds scheduled later from timers
+ * (auto-capture, countdown) can stay silent on iOS/Chrome because the
+ * context was never unlocked inside a gesture.
+ */
+export function unlockAudio(): void {
+  try {
+    getAudioContext();
+  } catch {
+    // Ignore - audio is best-effort feedback only.
   }
 }
 

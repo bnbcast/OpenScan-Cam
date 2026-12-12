@@ -61,33 +61,27 @@ export type ScanWorkerRequest =
       height: number;
     };
 
-// Tiny hand-assembled valid WASM module (grayscale dot-product weight check) verified at worker boot
-// Magic: 00 61 73 6d | Version: 01 00 00 00 (empty valid module confirming WASM runtime readiness)
-const MINI_WASM_PROBE = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-let wasmVerified = false;
-try {
-  if (typeof WebAssembly !== 'undefined') {
-    WebAssembly.compile(MINI_WASM_PROBE)
-      .then(() => {
-        wasmVerified = true;
-      })
-      .catch(() => {});
+function assertInputSize(buffer: ArrayBuffer, width: number, height: number): void {
+  if (!buffer || buffer.byteLength !== width * height * 4) {
+    throw new Error(
+      `Worker input buffer size mismatch: got ${buffer?.byteLength ?? 0}, expected ${width * height * 4}`,
+    );
   }
-} catch {
-  wasmVerified = false;
 }
 
 self.onmessage = (event: MessageEvent<ScanWorkerRequest>) => {
   const req = event.data;
   try {
     if (req.type === 'analyzeTelemetry') {
+      assertInputSize(req.buffer, req.width, req.height);
       const rgba = new Uint8ClampedArray(req.buffer);
       const result = analyzeFrameTelemetryFromRgba(rgba, req.width, req.height);
-      self.postMessage({ id: req.id, ok: true, result, wasmVerified });
+      self.postMessage({ id: req.id, ok: true, result });
       return;
     }
 
     if (req.type === 'detectQuad') {
+      assertInputSize(req.buffer, req.width, req.height);
       const rgba = new Uint8ClampedArray(req.buffer);
       const result = detectDocumentQuadFromRgba(rgba, req.width, req.height);
       self.postMessage({ id: req.id, ok: true, result });
@@ -95,6 +89,7 @@ self.onmessage = (event: MessageEvent<ScanWorkerRequest>) => {
     }
 
     if (req.type === 'warpHomography') {
+      assertInputSize(req.buffer, req.sw, req.sh);
       const rgba = new Uint8ClampedArray(req.buffer);
       const out = warpHomographyRgba(rgba, req.sw, req.sh, req.corners, req.outW, req.outH);
       const outBuf = out.buffer as ArrayBuffer;
@@ -106,6 +101,7 @@ self.onmessage = (event: MessageEvent<ScanWorkerRequest>) => {
     }
 
     if (req.type === 'processScan') {
+      assertInputSize(req.buffer, req.width, req.height);
       const rgba = new Uint8ClampedArray(req.buffer);
       const out = processScanPixels(rgba, req.width, req.height, req.filter, req.options);
       const outBuf = out.buffer as ArrayBuffer;
@@ -117,6 +113,7 @@ self.onmessage = (event: MessageEvent<ScanWorkerRequest>) => {
     }
 
     if (req.type === 'segmentPasFoto') {
+      assertInputSize(req.buffer, req.width, req.height);
       const rgba = new Uint8ClampedArray(req.buffer);
       const out = segmentPasFotoBackdropRgba(rgba, req.width, req.height, req.bgR, req.bgG, req.bgB);
       const outBuf = out.buffer as ArrayBuffer;
@@ -128,11 +125,19 @@ self.onmessage = (event: MessageEvent<ScanWorkerRequest>) => {
     }
 
     if (req.type === 'detectTextLines') {
+      assertInputSize(req.buffer, req.width, req.height);
       const rgba = new Uint8ClampedArray(req.buffer);
       const result = detectTextLineBoxesFromRgba(rgba, req.width, req.height);
       self.postMessage({ id: req.id, ok: true, result });
       return;
     }
+    // Unknown type (e.g. cached old worker): reply instead of hanging the
+    // client until its job timeout kills a healthy worker.
+    self.postMessage({
+      id: (req as { id: number }).id,
+      ok: false,
+      error: `Unknown worker message type: ${String((req as { type?: unknown }).type)}`,
+    });
   } catch (err) {
     self.postMessage({
       id: req.id,

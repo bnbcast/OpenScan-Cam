@@ -33,8 +33,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCaptureSteady: false,
   autoCrop: true,
   autoCopyOcr: false,
-  exportFormat: 'pdf',
-  jpegQuality: 80,
   wifiOnlySync: true,
   autoSync: false,
   appLockEnabled: false,

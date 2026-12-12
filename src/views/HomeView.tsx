@@ -285,7 +285,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <img
                     src={doc.thumbDataUrl}
                     alt={doc.title}
-                    className="h-12 w-10 object-cover border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
+                    className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
