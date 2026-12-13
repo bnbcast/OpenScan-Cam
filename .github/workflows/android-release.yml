@@ -110,7 +110,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
           body: |
-            OpenScan ${{ github.ref_name }} — first Android APK build (Capacitor).
+            OpenScan ${{ github.ref_name }} — Android APK (Capacitor build, offline/on-device).
 
             Install the APK below on Android (allow installation from this source). The web/PWA build is in the repository (`npm run build`).
 
