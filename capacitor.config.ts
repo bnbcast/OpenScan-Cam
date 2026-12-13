@@ -13,6 +13,14 @@ const config: CapacitorConfig = {
     hostname: 'localhost',
     androidScheme: 'https',
   },
+  plugins: {
+    // Explicit (also the defaults): CSS-variable insets so the scanner can
+    // honor status/gesture bars exactly once via --safe-area-inset-*.
+    SystemBars: {
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+    },
+  },
 };
 
 export default config;

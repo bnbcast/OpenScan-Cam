@@ -1,0 +1,5 @@
+# Keep the Gradle wrapper executable and LF on every platform (a CRLF
+# shebang breaks ./gradlew on Linux CI with "bad interpreter").
+android/gradlew text eol=lf
+android/gradlew.bat text eol=crlf
+*.sh text eol=lf

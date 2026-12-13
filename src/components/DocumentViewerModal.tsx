@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -65,6 +65,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   const [activePage, setActivePage] = useState(0);
   const [viewMode, setViewMode] = useState<'image' | 'annotate' | 'ocr'>('image');
   const [pinEntry, setPinEntry] = useState('');
+  const [pinFails, setPinFails] = useState(0);
+  const exportInFlightRef = useRef(false);
   const [unlockedThisSession, setUnlockedThisSession] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -80,6 +82,29 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   if (!doc) return null;
 
   const isGateBlocked = doc.isLocked && !unlockedThisSession;
+
+  const tryUnlock = () => {
+    if (pinFails >= 5) return;
+    if (pinEntry === (doc.pinCode || '1234')) {
+      setUnlockedThisSession(true);
+      setPinEntry('');
+      setPinFails(0);
+    } else {
+      const nextFails = pinFails + 1;
+      setPinFails(nextFails);
+      setPinEntry('');
+      const left = 5 - nextFails;
+      onToast(
+        language === 'id'
+          ? left > 0
+            ? `PIN salah (sisa percobaan: ${left})`
+            : 'PIN salah. Terlalu banyak percobaan — tutup dan buka lagi.'
+          : left > 0
+            ? `Incorrect PIN (attempts left: ${left})`
+            : 'Incorrect PIN. Too many attempts — close and reopen.'
+      );
+    }
+  };
   const currentPage = doc.pages[Math.min(activePage, doc.pages.length - 1)];
   const activeAnnotations =
     viewMode === 'annotate' ? draftAnnotations : currentPage?.annotations || [];
@@ -106,15 +131,20 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
     const updatedPages = doc.pages.map((p, idx) =>
       idx === activePage ? { ...p, imageDataUrl: nextImg, annotations: savedAnns } : p
     );
-    await onUpdateDoc({
-      ...doc,
-      // Flattened annotations change page pixels: any stored PDF is stale.
-      pdfBase64: undefined,
-      pages: updatedPages,
-      thumbDataUrl: nextThumb,
-      sizeBytes: updatedPages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
-      lastOpenedAt: Date.now(),
-    });
+    try {
+      await onUpdateDoc({
+        ...doc,
+        // Flattened annotations change page pixels: any stored PDF is stale.
+        pdfBase64: undefined,
+        pages: updatedPages,
+        thumbDataUrl: nextThumb,
+        sizeBytes: updatedPages.reduce((a, p) => a + estimateDataUrlBytes(p.imageDataUrl), 0),
+        lastOpenedAt: Date.now(),
+      });
+    } catch {
+      onToast(language === 'id' ? 'Gagal menyimpan anotasi.' : 'Could not save annotations.');
+      return;
+    }
     setDraftAnnotations(savedAnns);
     onToast(
       flatten
@@ -128,6 +158,8 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   };
 
   const handleExportPdf = async () => {
+    if (isGateBlocked || exportInFlightRef.current) return;
+    exportInFlightRef.current = true;
     const downloadFromPages = async () => {
       const { pdfBytes } = await createPdfFromImages(
         doc.pages.map((p) => p.imageDataUrl),
@@ -135,15 +167,30 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         0.88,
         doc.title
       );
-      triggerBlobDownload(new Blob([pdfBytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+      const ok = triggerBlobDownload(new Blob([pdfBytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+      if (!ok) throw new Error('download blocked');
     };
     try {
       if (doc.pdfBase64) {
+        let storedOk = false;
         try {
           const bytes = base64ToUint8(doc.pdfBase64);
-          triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+          // Valid-base64-but-corrupt bytes must not download as a "PDF":
+          // require the %PDF magic header, else regenerate from pages.
+          storedOk =
+            bytes.length > 4 &&
+            bytes[0] === 0x25 &&
+            bytes[1] === 0x50 &&
+            bytes[2] === 0x44 &&
+            bytes[3] === 0x46;
+          if (storedOk) {
+            const ok = triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/pdf' }), `${safeFileName(doc.title)}.pdf`);
+            if (!ok) throw new Error('download blocked');
+          }
         } catch {
-          // Corrupt stored PDF: regenerate from pages instead of failing.
+          storedOk = false;
+        }
+        if (!storedOk) {
           await downloadFromPages();
         }
       } else {
@@ -152,43 +199,91 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       onToast(language === 'id' ? 'PDF berhasil diekspor.' : 'PDF exported.');
     } catch {
       onToast(language === 'id' ? 'Gagal mengekspor PDF.' : 'Failed to export PDF.');
+    } finally {
+      exportInFlightRef.current = false;
     }
   };
 
   const handleExportLongImage = async () => {
-    const stitched = await stitchLongImage(doc.pages.map((p) => p.imageDataUrl));
-    const res = await fetch(stitched);
-    const blob = await res.blob();
-    triggerBlobDownload(blob, `${safeFileName(doc.title)}_long.jpg`);
-    onToast(language === 'id' ? 'Gambar panjang disimpan.' : 'Long image saved.');
+    if (isGateBlocked || exportInFlightRef.current) return;
+    exportInFlightRef.current = true;
+    try {
+      const stitched = await stitchLongImage(doc.pages.map((p) => p.imageDataUrl));
+      const res = await fetch(stitched);
+      const blob = await res.blob();
+      const ok = triggerBlobDownload(blob, `${safeFileName(doc.title)}_long.jpg`);
+      if (!ok) throw new Error('download blocked');
+      onToast(language === 'id' ? 'Gambar panjang disimpan.' : 'Long image saved.');
+    } catch {
+      onToast(language === 'id' ? 'Gagal mengekspor gambar panjang.' : 'Failed to export long image.');
+    } finally {
+      exportInFlightRef.current = false;
+    }
   };
 
   const handleExportSingleImage = async () => {
-    if (!currentPage) return;
-    const res = await fetch(currentPage.imageDataUrl);
-    const blob = await res.blob();
-    // Extension follows the actual bytes, never a hardcoded guess.
-    const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
-    triggerBlobDownload(blob, `${safeFileName(doc.title)}_p${activePage + 1}.${ext}`);
-    onToast(`${ext.toUpperCase()} downloaded.`);
+    if (!currentPage || isGateBlocked || exportInFlightRef.current) return;
+    exportInFlightRef.current = true;
+    try {
+      const res = await fetch(currentPage.imageDataUrl);
+      const blob = await res.blob();
+      // Extension follows the actual bytes (blob MIME, then data-URL prefix).
+      const fromPrefix = currentPage.imageDataUrl.startsWith('data:image/png')
+        ? 'png'
+        : currentPage.imageDataUrl.startsWith('data:image/webp')
+          ? 'webp'
+          : currentPage.imageDataUrl.startsWith('data:image/gif')
+            ? 'gif'
+            : null;
+      const ext = blob.type.includes('png')
+        ? 'png'
+        : blob.type.includes('webp')
+          ? 'webp'
+          : blob.type.includes('gif')
+            ? 'gif'
+            : fromPrefix ?? 'jpg';
+      const ok = triggerBlobDownload(blob, `${safeFileName(doc.title)}_p${activePage + 1}.${ext}`);
+      if (!ok) throw new Error('download blocked');
+      onToast(
+        language === 'id' ? `${ext.toUpperCase()} diunduh.` : `${ext.toUpperCase()} downloaded.`
+      );
+    } catch {
+      onToast(language === 'id' ? 'Gagal mengunduh gambar.' : 'Failed to download image.');
+    } finally {
+      exportInFlightRef.current = false;
+    }
   };
 
   const handleCopyOcr = async () => {
-    // Copy what the user sees: the edited draft for the active page.
+    // Copy what the user sees: the edited draft for the active page — even
+    // when intentionally cleared (stored text must not resurrect).
     const text = doc.pages
-      .map((p, idx) => (idx === activePage ? ocrDraft || p.ocrText : p.ocrText))
+      .map((p, idx) => (idx === activePage ? ocrDraft : p.ocrText))
       .filter(Boolean)
       .join('\n\n');
     if (!text) return;
-    await navigator.clipboard?.writeText(text);
-    onToast(language === 'id' ? 'Teks disalin ke clipboard.' : 'Text copied to clipboard.');
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(language === 'id' ? 'Teks disalin ke clipboard.' : 'Text copied to clipboard.');
+    } catch {
+      onToast(
+        language === 'id'
+          ? 'Tidak dapat menyalin (izin papan klip?).'
+          : 'Could not copy (clipboard permission?).'
+      );
+    }
   };
 
   const saveOcrEdits = async () => {
     const updatedPages = doc.pages.map((p, idx) =>
       idx === activePage ? { ...p, ocrText: ocrDraft } : p
     );
-    await onUpdateDoc({ ...doc, pages: updatedPages, lastOpenedAt: Date.now() });
+    try {
+      await onUpdateDoc({ ...doc, pages: updatedPages, lastOpenedAt: Date.now() });
+    } catch {
+      onToast(language === 'id' ? 'Gagal menyimpan teks OCR.' : 'Could not save OCR text.');
+      return;
+    }
     onToast(language === 'id' ? 'Teks OCR disimpan.' : 'OCR text saved.');
   };
 
@@ -224,8 +319,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  if (draftTitle.trim()) {
-                    await onUpdateDoc({ ...doc, title: draftTitle.trim() });
+                  try {
+                    if (draftTitle.trim()) {
+                      await onUpdateDoc({ ...doc, title: draftTitle.trim() });
+                    }
+                  } catch {
+                    onToast(language === 'id' ? 'Gagal menyimpan judul.' : 'Could not save title.');
+                    return;
                   }
                   setEditingTitle(false);
                 }}
@@ -237,11 +337,13 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           ) : (
             <button
               type="button"
+              disabled={isGateBlocked}
               onClick={() => {
                 setDraftTitle(doc.title);
                 setEditingTitle(true);
               }}
-              className="flex items-center gap-1.5 min-w-0 text-left"
+              className="flex items-center gap-1.5 min-w-0 text-left disabled:opacity-50 disabled:pointer-events-none"
+              aria-label={language === 'id' ? 'Ubah judul' : 'Rename document'}
             >
               <h2 className="text-sm sm:text-base font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
                 {doc.title}
@@ -254,9 +356,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => onUpdateDoc({ ...doc, starred: !doc.starred })}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-zinc-100 dark:hover:bg-[#161616]"
-            aria-label="Star"
+            disabled={isGateBlocked}
+            onClick={() => onUpdateDoc({ ...doc, starred: !doc.starred }).catch(() => undefined)}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-zinc-100 dark:hover:bg-[#161616] disabled:opacity-40 disabled:pointer-events-none"
+            aria-label={`${language === 'id' ? 'Bintang' : 'Star'}: ${doc.starred ? 'on' : 'off'}`}
+            aria-pressed={doc.starred}
           >
             <Star
               className={`w-4 h-4 ${
@@ -268,9 +372,10 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={isGateBlocked}
             onClick={() => setShowFolderPicker((v) => !v)}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
-            aria-label="Move folder"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616] disabled:opacity-40 disabled:pointer-events-none"
+            aria-label={language === 'id' ? 'Pindah folder' : 'Move folder'}
           >
             <FolderInput className="w-4 h-4" />
           </button>
@@ -285,12 +390,17 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={isGateBlocked}
             onClick={async () => {
-              await onDeleteDoc(doc.id);
+              try {
+                await onDeleteDoc(doc.id);
+              } catch {
+                return;
+              }
               onClose();
             }}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-            aria-label="Move to Trash"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-40 disabled:pointer-events-none"
+            aria-label={language === 'id' ? 'Pindahkan ke Sampah' : 'Move to Trash'}
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -305,7 +415,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
           <button
             type="button"
             onClick={async () => {
-              await onUpdateDoc({ ...doc, folderId: null });
+              try {
+                await onUpdateDoc({ ...doc, folderId: null });
+              } catch {
+                return;
+              }
               setShowFolderPicker(false);
               onToast(language === 'id' ? 'Dipindahkan ke Semua File' : 'Moved to Root');
             }}
@@ -322,7 +436,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               key={f.id}
               type="button"
               onClick={async () => {
-                await onUpdateDoc({ ...doc, folderId: f.id });
+                try {
+                  await onUpdateDoc({ ...doc, folderId: f.id });
+                } catch {
+                  return;
+                }
                 setShowFolderPicker(false);
                 onToast(`${f.name}`);
               }}
@@ -350,21 +468,30 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
             </p>
             <input
               type="password"
+              inputMode="numeric"
+              autoComplete="off"
               value={pinEntry}
+              disabled={pinFails >= 5}
               onChange={(e) => setPinEntry(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') tryUnlock();
+              }}
               placeholder="PIN"
-              className="mt-4 w-full border border-zinc-300 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2.5 text-center font-mono text-base"
+              aria-label={language === 'id' ? 'PIN dokumen' : 'Document PIN'}
+              className="mt-4 w-full border border-zinc-300 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2.5 text-center font-mono text-base disabled:opacity-40"
             />
+            {pinFails >= 5 && (
+              <p className="mt-2 text-xs text-red-600 dark:text-red-400">
+                {language === 'id'
+                  ? 'Terlalu banyak percobaan. Tutup dan buka lagi dokumen ini.'
+                  : 'Too many attempts. Close and reopen this document.'}
+              </p>
+            )}
             <button
               type="button"
-              onClick={() => {
-                if (pinEntry === (doc.pinCode || '1234')) {
-                  setUnlockedThisSession(true);
-                } else {
-                  onToast(language === 'id' ? 'PIN salah' : 'Incorrect PIN');
-                }
-              }}
-              className="mt-3 w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium"
+              disabled={pinFails >= 5}
+              onClick={tryUnlock}
+              className="mt-3 w-full min-h-[44px] rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-sm font-medium disabled:opacity-40"
             >
               {language === 'id' ? 'Buka Kunci' : 'Unlock'}
             </button>
@@ -694,7 +821,11 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
                 className="min-h-[42px] px-3.5 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-[#040404] dark:text-[#f9f8f9] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <ImageIcon className="w-4 h-4" />
-                JPG
+                {currentPage?.imageDataUrl.startsWith('data:image/png')
+                  ? 'PNG'
+                  : currentPage?.imageDataUrl.startsWith('data:image/webp')
+                    ? 'WEBP'
+                    : 'JPG'}
               </button>
               <button
                 type="button"
@@ -746,13 +877,39 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  onUpdateDoc({
-                    ...doc,
-                    isLocked: !doc.isLocked,
-                    pinCode: doc.isLocked ? undefined : doc.pinCode || '1234',
-                  })
-                }
+                onClick={async () => {
+                  if (!doc.isLocked && !doc.pinCode) {
+                    // Never silently lock with a known default PIN: route
+                    // the user to Tools -> Lock where they choose one.
+                    onToast(
+                      language === 'id'
+                        ? 'Buat PIN dulu di Alat → Kunci Dokumen.'
+                        : 'Create a PIN first in Tools → Lock Document.'
+                    );
+                    return;
+                  }
+                  const locking = !doc.isLocked;
+                  try {
+                    await onUpdateDoc({
+                      ...doc,
+                      isLocked: locking,
+                      pinCode: locking ? doc.pinCode : undefined,
+                    });
+                  } catch {
+                    onToast(
+                      language === 'id' ? 'Gagal mengubah kunci dokumen.' : 'Could not change document lock.'
+                    );
+                    return;
+                  }
+                  // Re-locking must re-gate immediately in this same mount;
+                  // unlocking keeps the session unlocked with the old PIN
+                  // cleared (next lock needs a fresh PIN from Tools).
+                  setUnlockedThisSession(!locking);
+                  if (locking) {
+                    setPinEntry('');
+                    setPinFails(0);
+                  }
+                }}
                 className="min-h-[42px] px-3.5 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-[#040404] dark:text-[#f9f8f9] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 {doc.isLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}

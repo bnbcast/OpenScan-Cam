@@ -32,6 +32,12 @@ export interface CornerPoint {
  * naturalWidth/naturalHeight shims for existing call sites.
  */
 export async function loadImageElement(src: string): Promise<HTMLImageElement> {
+  // Local sources only: every caller passes a data:/blob: URL. Refusing
+  // anything else closes the latent path where a stored https:// URL in an
+  // image field would silently become a network fetch.
+  if (!/^(data:|blob:)/.test(src)) {
+    throw new Error('loadImageElement: only data:/blob: sources are supported');
+  }
   if (typeof createImageBitmap === 'function') {
     let bmp: ImageBitmap | null = null;
     try {
@@ -39,15 +45,27 @@ export async function loadImageElement(src: string): Promise<HTMLImageElement> {
       bmp = await createImageBitmap(blob, {
         imageOrientation: 'from-image',
       } as ImageBitmapOptions);
-      const shim = bmp as unknown as HTMLImageElement & { naturalWidth: number; naturalHeight: number };
+      // Draw into a canvas and close the bitmap IMMEDIATELY. Callers never
+      // closed the returned bitmap (~15 call sites leaked GPU backing per
+      // decode); a canvas needs no explicit close and is GC-reclaimed.
+      // The canvas carries naturalWidth/Height shims so existing call
+      // sites (drawImage + natural dims) work unchanged.
+      const canvas = document.createElement('canvas');
+      canvas.width = bmp.width;
+      canvas.height = bmp.height;
+      canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+      const w = bmp.width;
+      const h = bmp.height;
+      bmp.close();
+      bmp = null;
+      const shim = canvas as unknown as HTMLImageElement & { naturalWidth: number; naturalHeight: number };
       Object.defineProperties(shim, {
-        naturalWidth: { value: bmp.width, configurable: true },
-        naturalHeight: { value: bmp.height, configurable: true },
+        naturalWidth: { value: w, configurable: true },
+        naturalHeight: { value: h, configurable: true },
       });
       return shim;
     } catch {
       // Fall through to <img> (HEIC on Chromium, SVG quirks, tainted CORS, ...).
-      // Close a created-but-unreturned bitmap so its backing store is not leaked.
       bmp?.close();
     }
   }
@@ -162,10 +180,10 @@ export async function normalizeImageBlobToDataUrl(blob: Blob, quality = 0.9): Pr
 
   const url = URL.createObjectURL(blob);
   try {
-    // Plain <img> on purpose: loadImageElement would apply EXIF orientation
-    // via createImageBitmap and the manual correction below would then
-    // rotate a second time. Here the manual transform is the single
-    // authority (legacy engines draw raw pixels through drawImage).
+    // Plain <img> on purpose (loadImageElement would re-orient via
+    // createImageBitmap). Below we feature-detect whether this engine's
+    // <img> already applies EXIF; only engines that draw raw pixels get
+    // the manual correction, avoiding double rotation on modern engines.
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i);
@@ -175,19 +193,39 @@ export async function normalizeImageBlobToDataUrl(blob: Blob, quality = 0.9): Pr
     const rawW = img.naturalWidth || 1;
     const rawH = img.naturalHeight || 1;
     const swap = orientation >= 5;
-    canvas.width = swap ? rawH : rawW;
-    canvas.height = swap ? rawW : rawH;
+    // Feature-detect whether this engine's <img> already applies EXIF
+    // (modern engines do; applying manual correction again double-rotates).
+    // Probe raw (unoriented) dims via createImageBitmap without the option:
+    // swapped img dims => engine oriented it; when the probe is unavailable
+    // (legacy engine) fall back to manual correction as before.
+    let alreadyOriented = false;
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const rawBmp = await createImageBitmap(blob);
+        const rw = rawBmp.width;
+        const rh = rawBmp.height;
+        rawBmp.close();
+        alreadyOriented = swap
+          ? rawW === rh && rawH === rw
+          : rawW === rw && rawH === rh;
+      } catch {
+        alreadyOriented = false;
+      }
+    }
+    const orientedW = alreadyOriented ? rawW : swap ? rawH : rawW;
+    const orientedH = alreadyOriented ? rawH : swap ? rawW : rawH;
+    // Cap long side at 2560px up front (matches primary path + warp cap):
+    // a single capped canvas instead of full-res + capped copy.
+    const capScale = Math.min(1, 2560 / Math.max(orientedW, orientedH));
+    canvas.width = Math.max(1, Math.round(orientedW * capScale));
+    canvas.height = Math.max(1, Math.round(orientedH * capScale));
     ctx.resetTransform();
-    drawWithExifCorrection(ctx, img, rawW, rawH, orientation);
-    ctx.resetTransform();
-    // Cap long side at 2560px (matches primary path + warp source cap).
-    const capScale = Math.min(1, 2560 / Math.max(canvas.width, canvas.height));
-    if (capScale < 1) {
-      const capped = document.createElement('canvas');
-      capped.width = Math.max(1, Math.round(canvas.width * capScale));
-      capped.height = Math.max(1, Math.round(canvas.height * capScale));
-      capped.getContext('2d')!.drawImage(canvas, 0, 0, capped.width, capped.height);
-      return capped.toDataURL('image/jpeg', quality);
+    if (alreadyOriented) {
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    } else {
+      ctx.scale(capScale, capScale);
+      drawWithExifCorrection(ctx, img, rawW, rawH, orientation);
+      ctx.resetTransform();
     }
     return canvas.toDataURL('image/jpeg', quality);
   } finally {
@@ -204,6 +242,9 @@ export async function normalizeImageBlobToDataUrl(blob: Blob, quality = 0.9): Pr
  * Never rejects; falls back to 800x1000.
  */
 export async function probeImageSize(src: string): Promise<{ width: number; height: number }> {
+  if (typeof src !== 'string' || !/^(data:|blob:)/.test(src)) {
+    return { width: 800, height: 1000 };
+  }
   // EXIF-oriented dims (matching what loadImageElement will draw), so ratio
   // consumers (stitch layout) never mix raw probe ratios with oriented pixels.
   if (typeof createImageBitmap === 'function') {
@@ -226,6 +267,7 @@ export async function probeImageSize(src: string): Promise<{ width: number; heig
 }
 
 export function estimateDataUrlBytes(dataUrl: string): number {
+  if (typeof dataUrl !== 'string' || !dataUrl) return 0;
   const base64 = dataUrl.split(',')[1] ?? '';
   return Math.floor((base64.length * 3) / 4);
 }
@@ -1044,7 +1086,10 @@ export async function stitchLongImage(imageUrls: string[], maxHeightPx = 7600): 
   if (imageUrls.length === 0) return '';
   // Probe sizes first, then load/draw/close one page at a time so N full-res
   // bitmaps are never held concurrently (the old Promise.all held them all).
-  const dims = await Promise.all(imageUrls.map(probeImageSize));
+  // Sequential probes (each may decode the page): a Promise.all here held
+  // every page's decode backing concurrently on long documents.
+  const dims: Array<{ width: number; height: number }> = [];
+  for (const u of imageUrls) dims.push(await probeImageSize(u));
   // Single rounding pass: fix finalW first, compute per-page heights from
   // it, and size the canvas to their exact sum. (The old two-pass rounding
   // drifted up to ~1px/page and silently clipped the last page's footer.)

@@ -42,6 +42,22 @@
     --font-display: 'Host Grotesk', system-ui, -apple-system, sans-serif;
     --font-sans: 'Host Grotesk', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    /* Single authoritative safe-area pair: browser env() merged with the
+       CSS variables Capacitor's SystemBars injects (--safe-area-inset-*).
+       Bottom has a 12px floor so the shutter never sits in the Android
+       gesture bar even when a WebView reports all-zero insets. */
+    --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+    --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px), 12px);
+    --sal: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+    --sar: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  }
+
+  /* Visible keyboard focus everywhere (two-tone ring stays readable over
+     arbitrary camera video, unlike a lone light-blue outline). */
+  :focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px #000000;
   }
 
   html {

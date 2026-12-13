@@ -264,11 +264,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {recentDocs.length === 0 ? (
-          <div className="p-8 text-center space-y-2">
+          <div className="p-8 text-center space-y-3">
             <FolderOpen className="w-8 h-8 mx-auto text-zinc-400 dark:text-[#d6d6d5]" />
             <p className="text-sm text-zinc-500 dark:text-[#d6d6d5]">
               {UI_TEXT.home.emptyRecent[language]}
             </p>
+            <button
+              type="button"
+              onClick={() => onOpenScanner('document')}
+              className="min-h-[44px] px-5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium inline-flex items-center gap-1.5"
+            >
+              {UI_TEXT.home.scanNow[language]}
+            </button>
           </div>
         ) : (
           <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d]">
@@ -285,7 +292,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <img
                     src={doc.thumbDataUrl}
                     alt={doc.title}
-                    className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
+                    aria-hidden={doc.isLocked || undefined}
+                    className={`h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0 ${
+                      doc.isLocked ? 'blur-[5px] saturate-[0.4]' : ''
+                    }`}
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
@@ -296,7 +306,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                     <p className="text-xs text-zinc-500 dark:text-[#d6d6d5] font-mono truncate">
                       {doc.pageCount} {language === 'id' ? 'hal' : 'pg'} · {formatBytes(doc.sizeBytes)} ·{' '}
-                      {new Date(doc.lastOpenedAt).toLocaleDateString()}
+                      {new Date(doc.lastOpenedAt).toLocaleDateString(language === 'id' ? 'id-ID' : 'en-US')}
                     </p>
                   </div>
                 </button>
@@ -304,7 +314,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type="button"
                   onClick={() => onToggleStar(doc)}
                   className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-zinc-100 dark:hover:bg-[#1a1a1a] shrink-0"
-                  aria-label="Star"
+                  aria-label={`${language === 'id' ? 'Bintang' : 'Star'}: ${doc.starred ? 'on' : 'off'}`}
+                  aria-pressed={doc.starred}
                 >
                   <Star
                     className={`w-4 h-4 ${doc.starred ? 'fill-[#040404] text-[#040404] dark:fill-[#a3cfff] dark:text-[#a3cfff]' : 'text-zinc-400 dark:text-[#d6d6d5]'}`}

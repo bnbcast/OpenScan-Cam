@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Delete, Lock, ShieldCheck } from 'lucide-react';
 import type { Language } from '../types/app';
 
@@ -11,17 +11,34 @@ interface AppLockGateProps {
 export const AppLockGate: React.FC<AppLockGateProps> = ({ expectedPin, language, onUnlock }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
+  const [fails, setFails] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
+  const [nowTick, setNowTick] = useState(0);
+  const lockedOut = Date.now() < lockedUntil;
+
+  useEffect(() => {
+    if (!lockedOut) return;
+    const iv = setInterval(() => setNowTick(Date.now()), 500);
+    return () => clearInterval(iv);
+  }, [lockedOut]);
 
   const pushDigit = (d: string) => {
-    if (pin.length >= 6) return;
+    if (lockedOut || pin.length >= 6) return;
     const next = pin + d;
     setPin(next);
     setError(false);
     if (next === expectedPin) {
       onUnlock();
     } else if (next.length >= expectedPin.length) {
+      const nextFails = fails + 1;
+      setFails(nextFails);
       setError(true);
-      setTimeout(() => setPin(''), 350);
+      if (nextFails >= 5) {
+        setLockedUntil(Date.now() + 30000);
+        setPin('');
+      } else {
+        setTimeout(() => setPin(''), 350);
+      }
     }
   };
 
@@ -55,8 +72,14 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ expectedPin, language,
           ))}
         </div>
 
-        {error && (
-          <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">
+        {lockedOut ? (
+          <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400" role="alert">
+            {language === 'id'
+              ? `Terlalu banyak percobaan. Tunggu ${Math.max(0, Math.ceil((lockedUntil - (nowTick || Date.now())) / 1000))} detik.`
+              : `Too many attempts. Wait ${Math.max(0, Math.ceil((lockedUntil - (nowTick || Date.now())) / 1000))}s.`}
+          </p>
+        ) : error && (
+          <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400" role="alert">
             {language === 'id' ? 'PIN salah. Coba lagi.' : 'Incorrect PIN. Try again.'}
           </p>
         )}
@@ -66,6 +89,7 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ expectedPin, language,
             <button
               key={digit}
               type="button"
+              disabled={lockedOut}
               onClick={() => pushDigit(digit)}
               className="min-h-[48px] rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-base font-mono font-medium text-[#040404] dark:text-[#f9f8f9] hover:bg-zinc-100 dark:hover:bg-[#161616] active:scale-95 transition-transform"
             >
@@ -84,6 +108,7 @@ export const AppLockGate: React.FC<AppLockGateProps> = ({ expectedPin, language,
           </button>
           <button
             type="button"
+            disabled={lockedOut}
             onClick={() => pushDigit('0')}
             className="min-h-[48px] rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-base font-mono font-medium text-[#040404] dark:text-[#f9f8f9] hover:bg-zinc-100 dark:hover:bg-[#161616] active:scale-95 transition-transform"
           >

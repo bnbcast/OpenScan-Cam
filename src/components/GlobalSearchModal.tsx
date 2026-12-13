@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { FileText, Folder, Search, Wrench, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Camera, FileText, Folder, Lock, Search, Wrench, X } from 'lucide-react';
 import { TOOL_CATALOG } from '../i18n/translations';
 import { formatBytes } from '../services/imageEngine';
 import type { DocumentItem, FolderItem, Language, ToolId } from '../types/app';
@@ -13,6 +13,7 @@ interface GlobalSearchModalProps {
   onOpenDocument: (doc: DocumentItem) => void;
   onSelectFolder: (folderId: string) => void;
   onLaunchTool: (toolId: ToolId) => void;
+  onOpenScanner?: () => void;
 }
 
 export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
@@ -24,6 +25,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   onOpenDocument,
   onSelectFolder,
   onLaunchTool,
+  onOpenScanner,
 }) => {
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -56,6 +58,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const hasMore =
     results.matchedTools.length > 6 || results.matchedFolders.length > 4 || results.matchedDocs.length > 6;
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -81,7 +92,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           type="button"
           onClick={onClose}
           className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
-          aria-label="Close Search"
+          aria-label={language === 'id' ? 'Tutup pencarian' : 'Close search'}
         >
           <X className="w-5 h-5" />
         </button>
@@ -167,8 +178,21 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               ` (${visibleDocs.length}/${results.matchedDocs.length})`}
           </h3>
           {results.matchedDocs.length === 0 ? (
-            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-6 text-center text-sm text-zinc-500 dark:text-[#d6d6d5]">
-              {language === 'id' ? 'Tidak ada hasil ditemukan.' : 'No matching documents found.'}
+            <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-6 text-center text-sm text-zinc-500 dark:text-[#d6d6d5] space-y-3">
+              <p>{language === 'id' ? 'Tidak ada hasil ditemukan.' : 'No matching documents found.'}</p>
+              {onOpenScanner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenScanner();
+                  }}
+                  className="min-h-[44px] px-4 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium inline-flex items-center gap-1.5"
+                >
+                  <Camera className="w-4 h-4" />
+                  {language === 'id' ? 'Pindai dokumen baru' : 'Scan a new document'}
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-zinc-200 dark:divide-[#1d1d1d] bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d]">
@@ -182,18 +206,26 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   }}
                   className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-zinc-50 dark:hover:bg-[#121212] min-h-[64px]"
                 >
-                  <img
-                    src={doc.thumbDataUrl}
-                    alt={doc.title}
-                    className="h-11 w-9 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
-                  />
+                  <span className="relative shrink-0">
+                    <img
+                      src={doc.thumbDataUrl}
+                      alt={doc.title}
+                      aria-hidden={doc.isLocked || undefined}
+                      className={`h-11 w-9 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] ${
+                        doc.isLocked ? 'blur-[5px] saturate-[0.4]' : ''
+                      }`}
+                    />
+                    {doc.isLocked && (
+                      <Lock className="absolute inset-0 m-auto w-4 h-4 text-[#040404]" aria-label={language === 'id' ? 'Terkunci' : 'Locked'} />
+                    )}
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
                       {doc.title}
                     </p>
                     <p className="text-xs text-zinc-500 dark:text-[#d6d6d5] font-mono truncate">
                       {doc.pageCount} {language === 'id' ? 'hal' : 'pg'} · {formatBytes(doc.sizeBytes)}
-                      {doc.pages[0]?.ocrText ? ` · ${doc.pages[0].ocrText.slice(0, 48)}` : ''}
+                      {!doc.isLocked && doc.pages[0]?.ocrText ? ` · ${doc.pages[0].ocrText.slice(0, 48)}` : ''}
                     </p>
                   </div>
                   <FileText className="w-4 h-4 text-zinc-400 dark:text-[#d6d6d5] shrink-0" />

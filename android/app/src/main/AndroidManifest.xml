@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -29,9 +29,10 @@
         </provider>
     </application>
 
-    <!-- Permissions -->
+    <!-- Permissions: deliberately NO INTERNET — the app is fully on-device
+         (the https://localhost WebView origin and getUserMedia do not need
+         it), so there is no network exfiltration path from the vault. -->
 
-    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Camera: live document/QR scanning via WebView getUserMedia. The
          Bridge maps the WebView VIDEO_CAPTURE request to this runtime
          permission. No RECORD_AUDIO: every capture request uses audio:false. -->

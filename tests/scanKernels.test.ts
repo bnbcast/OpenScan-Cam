@@ -385,4 +385,88 @@ describe('processScanPixels', () => {
     const b = processScanPixels(new Uint8ClampedArray(grad), w, h, 'original', { removeShadows: true });
     assert.deepEqual([...a], [...b]);
   });
+
+  test('autoWhiteBalance reduces a warm cast but leaves neutrals alone', () => {
+    // Mild warm cast that passes the near-neutral candidate filter
+    // (luminance > 140, saturation <= 0.25).
+    const warm = blank(32, 32, 240, 225, 205);
+    const out = processScanPixels(new Uint8ClampedArray(warm), 32, 32, 'original', { autoWhiteBalance: true });
+    const spreadBefore = 240 - 205;
+    const spreadAfter = Math.max(out[0], out[1], out[2]) - Math.min(out[0], out[1], out[2]);
+    assert.ok(spreadAfter < spreadBefore, `cast not reduced: ${spreadBefore} -> ${spreadAfter}`);
+    assert.ok(out[2] > 205, 'blue channel should rise toward neutral');
+
+    const neutral = blank(32, 32, 200, 200, 200);
+    const outN = processScanPixels(new Uint8ClampedArray(neutral), 32, 32, 'original', { autoWhiteBalance: true });
+    assert.ok(Math.abs(outN[0] - 200) <= 2 && Math.abs(outN[2] - 200) <= 2, `neutral shifted: ${outN[0]},${outN[2]}`);
+  });
+
+  test('NaN/Infinity brightness & contrast are sanitized, never blacken', () => {
+    const src = new Uint8ClampedArray([120, 130, 140, 255]);
+    const out = processScanPixels(new Uint8ClampedArray(src), 1, 1, 'original', {
+      brightness: Number.NaN,
+      contrast: Number.POSITIVE_INFINITY,
+    });
+    assert.deepEqual([...out], [...src]);
+    // Finite but out-of-range values clamp to the documented ranges.
+    const hot = processScanPixels(new Uint8ClampedArray([100, 100, 100, 255]), 1, 1, 'original', { brightness: 9999 });
+    assert.equal(hot[0], 140);
+  });
+});
+
+describe('warp edge cases (audit additions)', () => {
+  test('identity warp forces opaque alpha (pinned contract)', () => {
+    const src = new Uint8ClampedArray([10, 20, 30, 77, 40, 50, 60, 77, 70, 80, 90, 77, 100, 110, 120, 77]);
+    const q: QuadN = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+    const out = warpHomographyRgba(src, 2, 2, q, 2, 2);
+    assert.equal(out[3], 255);
+    assert.equal(out[0], 10);
+  });
+
+  test('strong-perspective quad warps and fills out-of-frame samples white', () => {
+    const src = blank(100, 100, 200, 200, 200);
+    const q: QuadN = [{ x: 0.1, y: 0.2 }, { x: 0.9, y: 0.2 }, { x: 2.0, y: 0.5 }, { x: 0.1, y: 0.8 }];
+    const out = warpHomographyRgba(src, 100, 100, q, 40, 40);
+    let whites = 0;
+    for (let i = 0; i < out.length; i += 4) {
+      if (out[i] === 255 && out[i + 1] === 255 && out[i + 2] === 255) whites++;
+    }
+    assert.ok(whites > 0, 'expected some white-filled OOB pixels');
+  });
+
+  test('isUsableQuad rejects null/NaN corners without throwing', () => {
+    const good: QuadN = [{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.1 }, { x: 0.9, y: 0.9 }, { x: 0.1, y: 0.9 }];
+    assert.equal(isUsableQuad(good), true);
+    assert.equal(isUsableQuad([null, good[1], good[2], good[3]] as unknown as QuadN), false);
+    assert.equal(
+      isUsableQuad([{ x: Number.NaN, y: 0.1 }, good[1], good[2], good[3]] as unknown as QuadN),
+      false
+    );
+    assert.equal(
+      isUsableQuad([{ x: Infinity, y: 0.1 }, good[1], good[2], good[3]] as unknown as QuadN),
+      false
+    );
+  });
+});
+
+describe('visibleSourceRect device aspects (audit additions)', () => {
+  test('tall phone stage AR 0.462 centre-crops sides', () => {
+    assert.deepEqual(visibleSourceRect(1920, 1080, 0.462, 1), { sx: 711, sy: 0, sw: 499, sh: 1080 });
+  });
+
+  test('zoom below 1 clamps to 1; NaN boxAR falls back to frame AR', () => {
+    assert.deepEqual(visibleSourceRect(1920, 1080, 0.75, 0.5), visibleSourceRect(1920, 1080, 0.75, 1));
+    assert.deepEqual(visibleSourceRect(1920, 1080, Number.NaN, 1), { sx: 0, sy: 0, sw: 1920, sh: 1080 });
+  });
+});
+
+describe('analyzeFrameTelemetryFromRgba invalid input (audit additions)', () => {
+  test('bad dims/short buffer return neutral telemetry, no NaNs', () => {
+    const t = analyzeFrameTelemetryFromRgba(new Uint8ClampedArray(16), 0, 0);
+    assert.equal(t.quadConfidence, 0);
+    assert.ok(Number.isFinite(t.meanLuminance));
+    assert.ok(Number.isFinite(t.sharpnessScore));
+    const t2 = analyzeFrameTelemetryFromRgba(new Uint8ClampedArray(16), 100, 100);
+    assert.equal(t2.quadConfidence, 0);
+  });
 });

@@ -28,8 +28,8 @@ export const TOOL_CATALOG: ToolMeta[] = [
     id: 'scan_extract_text',
     category: 'scan',
     scanMode: 'extract_text',
-    label: { en: 'Extract Text (OCR)', id: 'Ekstrak Teks (OCR)' },
-    desc: { en: 'Offline text extraction & search index', id: 'Ekstrak teks offline & indeks pencarian' },
+    label: { en: 'Extract Text', id: 'Ekstrak Teks' },
+    desc: { en: 'Offline line metrics & searchable text index', id: 'Metrik baris offline & indeks teks yang bisa dicari' },
   },
   {
     id: 'scan_pas_foto',

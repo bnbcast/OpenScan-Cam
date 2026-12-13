@@ -2,10 +2,16 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <!-- Strict same-origin CSP (defense-in-depth for the on-device vault).
+         Everything is self-hosted; data:/blob: only for generated images. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; worker-src 'self' blob:; form-action 'self'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>OpenScan — Offline Scanner &amp; PDF Toolkit</title>
     <meta name="description" content="Lightweight 100% offline bilingual document scanner, PDF toolkit, and local vault for low-end devices." />
-    <meta property="og:title" content="OpenScan — Offline Scanner & PDF Toolkit" />
+    <meta property="og:title" content="OpenScan — Offline Scanner &amp; PDF Toolkit" />
     <meta property="og:description" content="Lightweight 100% offline bilingual document scanner, PDF toolkit, and local vault for low-end devices." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />

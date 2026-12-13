@@ -1,5 +1,39 @@
 import jsQR from 'jsqr';
-import { evaluate, simplify } from 'mathjs';
+import {
+  create,
+  evaluateDependencies,
+  addDependencies,
+  subtractDependencies,
+  multiplyDependencies,
+  divideDependencies,
+  unaryMinusDependencies,
+  unaryPlusDependencies,
+  modDependencies,
+  sqrtDependencies,
+  powDependencies,
+  absDependencies,
+  logDependencies,
+  expDependencies,
+  sinDependencies,
+  cosDependencies,
+  tanDependencies,
+  asinDependencies,
+  acosDependencies,
+  atanDependencies,
+  atan2Dependencies,
+  log10Dependencies,
+  log2Dependencies,
+  floorDependencies,
+  ceilDependencies,
+  roundDependencies,
+  minDependencies,
+  maxDependencies,
+  signDependencies,
+  cbrtDependencies,
+  piDependencies,
+  eDependencies,
+  tauDependencies,
+} from 'mathjs/number';
 import { loadImageElement } from './imageEngine';
 import type { TextLineBox } from './scanKernels';
 import { runDetectTextLinesWorker } from './scanWorkerClient';
@@ -20,15 +54,79 @@ export interface StructuredDocumentFields {
 }
 
 const MAX_MATH_INPUT_LENGTH = 200;
-// Allocators in mathjs evaluate: range/ones/zeros/identity/matrix. ':' is
-// mathjs range syntax (e.g. 1:1e9). evaluate/concat block the verified
-// nested-eval bypass: evaluate(concat("ra","nge(1,1e9)")). A length cap
-// alone does not stop range(1,1e9) (14 chars), hence both guards. This
-// runs before every evaluate/simplify, including draft-restore paths that
+// Subset math instance (number-only): the full mathjs root import drags in
+// Units/Matrices/decimal (~660 KB) for the two operations used here. Bare
+// evaluateDependencies alone throws "Undefined function sqrt", hence the
+// explicit function dependencies. Immutable after creation; evaluate is
+// synchronous, so the guards below are the real DoS defense.
+const mathInstance = create({
+  evaluateDependencies,
+  addDependencies,
+  subtractDependencies,
+  multiplyDependencies,
+  divideDependencies,
+  unaryMinusDependencies,
+  unaryPlusDependencies,
+  modDependencies,
+  sqrtDependencies,
+  powDependencies,
+  absDependencies,
+  logDependencies,
+  expDependencies,
+  sinDependencies,
+  cosDependencies,
+  tanDependencies,
+  asinDependencies,
+  acosDependencies,
+  atanDependencies,
+  atan2Dependencies,
+  log10Dependencies,
+  log2Dependencies,
+  floorDependencies,
+  ceilDependencies,
+  roundDependencies,
+  minDependencies,
+  maxDependencies,
+  signDependencies,
+  cbrtDependencies,
+  piDependencies,
+  eDependencies,
+  tauDependencies,
+});
+const evaluate = (expr: string, scope?: Record<string, unknown>) =>
+  scope ? mathInstance.evaluate(expr, scope) : mathInstance.evaluate(expr);
+
+// Allocators in mathjs evaluate: range/ones/zeros/identity/matrix/resize/
+// kron/eye/repmat/linspace/sparse. ':' is mathjs range syntax (e.g. 1:1e9).
+// evaluate/concat block the verified nested-eval bypass:
+// evaluate(concat("ra","nge(1,1e9)")). The lookarounds use LETTER boundaries
+// (not \b) so digit-prefixed forms like "2range(1,3)" — implicit
+// multiplication, no word boundary between digit and letter — are blocked
+// too. Runs before every evaluate, including draft-restore paths that
 // bypass the input element. Trade-off: colon ratios (1:2) are sacrificed.
-const UNSUPPORTED_MATH_RE = /\b(?:range|ones|zeros|identity|matrix|evaluate|concat)\b|:/i;
+const UNSUPPORTED_MATH_RE =
+  /(?<![A-Za-z])(?:range|ones|zeros|identity|matrix|evaluate|concat|resize|kron|eye|repmat|linspace|sparse)(?![A-Za-z])|:/i;
+// Array/matrix literals allocate result arrays; equations are scalar-only.
+const ARRAY_MATH_RE = /[\[\]]/;
+// Chained powers (9^9^9) evaluate to Infinity fast but used to hang
+// simplify() forever; simplify is no longer called at all (it was cosmetic
+// step text). Constant exponents are capped so 2^1000000-class inputs are
+// rejected up front instead of relying on float overflow.
+const CHAINED_POW_RE = /\^[^()\n]*\^/;
+function hasOversizedExponent(expr: string): boolean {
+  const re = /\^\s*\(?\s*(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(expr)) !== null) {
+    const exp = Number(m[1]);
+    if (Number.isFinite(exp) && Math.abs(exp) > 64) return true;
+  }
+  return false;
+}
 
 export function solveMathExpression(input: string): MathSolution {
+  if (typeof input !== 'string') {
+    return { result: '', simplified: '', steps: [], error: 'Enter an equation or expression.' };
+  }
   const cleaned = input
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
@@ -45,6 +143,9 @@ export function solveMathExpression(input: string): MathSolution {
   }
   if (UNSUPPORTED_MATH_RE.test(cleaned)) {
     return { result: '', simplified: '', steps: [], error: 'Matrix/range expressions are not supported.' };
+  }
+  if (ARRAY_MATH_RE.test(cleaned) || CHAINED_POW_RE.test(cleaned) || hasOversizedExponent(cleaned)) {
+    return { result: '', simplified: '', steps: [], error: 'Expression is too large or unsupported.' };
   }
 
   try {
@@ -69,7 +170,10 @@ export function solveMathExpression(input: string): MathSolution {
       const rhs = parts.slice(1).join('=');
 
       // Single-variable solver for x (linear or quadratic)
-      if (/\bx\b/i.test(normalizedPct)) {
+      // Letter boundaries (not \b): "2x+4=10" must match — \b fails between
+      // digit and letter, while (?<![A-Za-z])x(?![A-Za-z]) still excludes
+      // identifiers like "exp"/"max" that merely contain x.
+      if (/(?<![A-Za-z])x(?![A-Za-z])/i.test(normalizedPct)) {
         const expr = `(${lhs}) - (${rhs})`;
         const f0 = Number(evaluate(expr, { x: 0 }));
         const f1 = Number(evaluate(expr, { x: 1 }));
@@ -97,7 +201,7 @@ export function solveMathExpression(input: string): MathSolution {
             steps.push(`x1 = (-b + √Δ) / 2a = ${fmt(x1)}`, `x2 = (-b - √Δ) / 2a = ${fmt(x2)}`);
             return {
               result: `x₁ = ${fmt(x1)}, x₂ = ${fmt(x2)}`,
-              simplified: `${simplify(expr).toString()} = 0`,
+              simplified: `${expr} = 0`,
               steps,
             };
           } else if (Math.abs(disc) <= 1e-9) {
@@ -105,7 +209,7 @@ export function solveMathExpression(input: string): MathSolution {
             steps.push(`Double root x = -b / 2a = ${fmt(x0)}`);
             return {
               result: `x = ${fmt(x0)}`,
-              simplified: `${simplify(expr).toString()} = 0`,
+              simplified: `${expr} = 0`,
               steps,
             };
           } else {
@@ -114,7 +218,7 @@ export function solveMathExpression(input: string): MathSolution {
             steps.push(`Complex conjugate roots: ${fmt(realPart)} ± ${fmt(imagPart)}i`);
             return {
               result: `x = ${fmt(realPart)} ± ${fmt(imagPart)}i`,
-              simplified: `${simplify(expr).toString()} = 0`,
+              simplified: `${expr} = 0`,
               steps,
             };
           }
@@ -125,9 +229,9 @@ export function solveMathExpression(input: string): MathSolution {
           const resNum = Number.isInteger(xVal) ? xVal : Number(xVal.toFixed(4));
           return {
             result: `x = ${resNum}`,
-            simplified: `${simplify(expr).toString()} = 0`,
+            simplified: `${expr} = 0`,
             steps: [
-              `Move terms to left side: ${simplify(expr).toString()} = 0`,
+              `Move terms to left side: ${expr} = 0`,
               `Linear form: ${Number(b.toFixed(4))}x + (${Number(c.toFixed(4))}) = 0`,
               `Divide by ${Number(b.toFixed(4))}: x = ${resNum}`,
             ],
@@ -139,20 +243,24 @@ export function solveMathExpression(input: string): MathSolution {
       const rVal = evaluate(rhs);
       return {
         result: `${String(lVal)} = ${String(rVal)} (${lVal === rVal ? 'True' : 'False'})`,
-        simplified: `${simplify(lhs).toString()} = ${simplify(rhs).toString()}`,
+        simplified: `${lhs} = ${rhs}`,
         steps: [`Left = ${String(lVal)}`, `Right = ${String(rVal)}`],
       };
     }
 
     const evaluated = evaluate(normalizedPct);
-    let simplifiedStr = normalizedPct;
-    try {
-      simplifiedStr = simplify(normalizedPct).toString();
-    } catch {
-      simplifiedStr = normalizedPct;
+    // No simplify(): it could hang for minutes on chained powers / long
+    // percent chains (sync main thread, uninterruptible). The normalized
+    // expression (percent-expanded) is the step text.
+    const simplifiedStr = normalizedPct;
+    if (Array.isArray(evaluated) || (evaluated !== null && typeof evaluated === 'object')) {
+      return { result: '', simplified: '', steps: [], error: 'Array/matrix results are not supported.' };
     }
     const formatted =
       typeof evaluated === 'number' ? String(Number(evaluated.toFixed(6))) : String(evaluated);
+    if (formatted.length > 500) {
+      return { result: '', simplified: '', steps: [], error: 'Result is too large.' };
+    }
     return {
       result: formatted,
       simplified: simplifiedStr,
@@ -187,21 +295,29 @@ export async function decodeQrFromImageUrl(src: string): Promise<string | null> 
 }
 
 export function decodeQrFromVideoFrame(video: HTMLVideoElement): string | null {
-  if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
-  const w = Math.min(640, video.videoWidth);
-  const h = Math.round((video.videoHeight / video.videoWidth) * w);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.drawImage(video, 0, 0, w, h);
-  const imgData = ctx.getImageData(0, 0, w, h);
-  // attemptBoth: inverted (white-on-black) codes must decode live too, not
-  // only from gallery images. Callers throttle frame rate to bound cost.
-  const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
-  canvas.width = 1;
-  canvas.height = 1;
-  return code ? code.data : null;
+  if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null;
+  try {
+    // Clamp BOTH dims (aspect-preserving): an extreme aspect must never
+    // produce a 0-height canvas (getImageData throws) or a huge one.
+    const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+    const w = Math.max(2, Math.round(video.videoWidth * scale));
+    const h = Math.max(2, Math.round(video.videoHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    // attemptBoth: inverted (white-on-black) codes must decode live too, not
+    // only from gallery images. Callers throttle frame rate to bound cost.
+    const code = jsQR(imgData.data, w, h, { inversionAttempts: 'attemptBoth' });
+    canvas.width = 1;
+    canvas.height = 1;
+    return code ? code.data : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function extractLocalTextMetrics(src: string): Promise<{
@@ -258,6 +374,9 @@ export async function extractLocalTextMetrics(src: string): Promise<{
 }
 
 export function parseStructuredDocumentFields(text: string): StructuredDocumentFields {
+  if (typeof text !== 'string' || !text) {
+    return { niks: [], currencies: [], dates: [], emails: [], urls: [] };
+  }
   const niks = Array.from(new Set(text.match(/\b\d{16}\b/g) || []));
   const currencies = Array.from(
     new Set(text.match(/(?:Rp\.?\s?[\d.,]+|\$\s?[\d.,]+)/gi) || [])
@@ -276,7 +395,7 @@ export function parseStructuredDocumentFields(text: string): StructuredDocumentF
   return { niks, currencies, dates, emails, urls };
 }
 
-// 280+ curated offline Indonesian <-> English document, campus, KTP, legal, and receipt phrases
+// 150 curated offline Indonesian <-> English document, campus, KTP, legal, and receipt phrases
 const OFFLINE_DICT: Array<[string, string]> = [
   ['kartu tanda penduduk', 'resident identity card'],
   ['nomor induk kependudukan', 'national identity number'],
@@ -446,14 +565,22 @@ function preserveCase(source: string, replacement: string): string {
 }
 
 export function translateOfflineText(text: string, direction: 'id_to_en' | 'en_to_id'): string {
-  let out = text;
+  if (typeof text !== 'string' || !text) return '';
+  // Single leftmost-longest pass: one alternation regex ordered by source
+  // length. Sequential per-phrase passes mis-segment overlapping phrases
+  // (e.g. "tax invoice number" -> "tax nomor faktur" because the shorter
+  // "invoice" matched first); a single pass picks the longest match at
+  // each position and never rescans replacement text.
   const sorted = direction === 'id_to_en' ? SORTED_BY_ID : SORTED_BY_EN;
+  const lookup = new Map<string, string>();
   for (const [idPhrase, enPhrase] of sorted) {
     const src = direction === 'id_to_en' ? idPhrase : enPhrase;
     const dst = direction === 'id_to_en' ? enPhrase : idPhrase;
-    const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    out = out.replace(regex, (match) => preserveCase(match, dst));
+    const key = src.toLowerCase();
+    if (!lookup.has(key)) lookup.set(key, dst);
   }
-  return out;
+  const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = [...lookup.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|');
+  const regex = new RegExp(`\\b(?:${pattern})\\b`, 'gi');
+  return text.replace(regex, (match) => preserveCase(match, lookup.get(match.toLowerCase()) ?? match));
 }

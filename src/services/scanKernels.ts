@@ -43,7 +43,7 @@ export function isUsableQuad(
 ): boolean {
   if (!corners || corners.length !== 4) return false;
   for (const p of corners) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return false;
   }
   // distinct corners
   for (let i = 0; i < 4; i++) {
@@ -701,6 +701,25 @@ export function detectDocumentQuadFromRgba(
  * Real-time sharpness (Laplacian variance), luminance, glare, and auto-quad telemetry.
  */
 export function analyzeFrameTelemetryFromRgba(rgba: Uint8ClampedArray, w: number, h: number): FrameTelemetry {
+  // Invalid dims/buffer: neutral "nothing detected" telemetry instead of NaNs.
+  if (
+    !rgba ||
+    !Number.isInteger(w) ||
+    !Number.isInteger(h) ||
+    w < 16 ||
+    h < 16 ||
+    rgba.length < w * h * 4
+  ) {
+    return {
+      meanLuminance: 0,
+      sharpnessScore: 0,
+      blurStatus: 'blurry',
+      lowLight: true,
+      glareRatio: 0,
+      detectedQuad: FALLBACK_QUAD.map((c) => ({ ...c })) as FrameTelemetry['detectedQuad'],
+      quadConfidence: 0,
+    };
+  }
   const total = w * h;
   const lum = new Float32Array(total);
   let sumLum = 0;
@@ -785,8 +804,12 @@ export function processScanPixels(
   const removeShadows = Boolean(opts.removeShadows);
   const autoWhiteBalance = Boolean(opts.autoWhiteBalance);
   const deGlare = Boolean(opts.deGlare);
-  const brightness = opts.brightness ?? 0;
-  const contrast = opts.contrast ?? 1;
+  // Sanitize numeric options: NaN/Inf must never blacken/clip the page.
+  const rawBrightness = opts.brightness ?? 0;
+  const brightness = Number.isFinite(rawBrightness) ? Math.max(-40, Math.min(40, rawBrightness)) : 0;
+  const rawContrast = opts.contrast ?? 1;
+  const contrast = Number.isFinite(rawContrast) ? Math.max(0.7, Math.min(1.5, rawContrast)) : 1;
+  if (!Number.isInteger(w) || !Number.isInteger(h) || !data || data.length < w * h * 4) return data;
   const total = w * h;
   if (total <= 0) return data;
 

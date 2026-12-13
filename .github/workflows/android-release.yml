@@ -6,14 +6,25 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
 
+# Serialize runs per ref so a moved/re-pushed tag cannot race two releases
+# onto the same GitHub Release asset.
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-android:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -44,6 +55,7 @@ jobs:
         run: |
           test -d android || (echo "::error::android/ project missing - run 'npx cap add android' and commit it" && exit 1)
           npx cap sync android
+          test -f android/app/src/main/assets/public/index.html
           chmod +x android/gradlew
           test -x android/gradlew
 
@@ -59,11 +71,22 @@ jobs:
             VERSION_NAME="${GITHUB_REF_NAME#v}"
             VERSION_CODE="$GITHUB_RUN_NUMBER"
           else
-            VERSION_NAME="0.1.0"
+            VERSION_NAME="0.1.2"
             VERSION_CODE=1
           fi
           echo "Version: $VERSION_NAME ($VERSION_CODE)"
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+          ANY_SECRET=0
+          ALL_SECRETS=1
+          for v in "$ANDROID_KEYSTORE_BASE64" "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD"; do
+            if [ -n "$v" ]; then ANY_SECRET=1; else ALL_SECRETS=0; fi
+          done
+          # Partial secret config on a tag must FAIL, never silently
+          # downgrade to an ephemeral signer (wrong-key releases).
+          if [ "$ANY_SECRET" = "1" ] && [ "$ALL_SECRETS" = "0" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "::error::Partial ANDROID_KEYSTORE_* secrets configured - set all four or none. Refusing to downgrade to an ephemeral signer on a tag release."
+            exit 1
+          fi
+          if [ "$ALL_SECRETS" = "1" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             SIGN_ARGS=("-Pandroid.injected.signing.store.file=$RUNNER_TEMP/release.keystore" "-Pandroid.injected.signing.store.password=$ANDROID_KEYSTORE_PASSWORD" "-Pandroid.injected.signing.key.alias=$ANDROID_KEY_ALIAS" "-Pandroid.injected.signing.key.password=$ANDROID_KEY_PASSWORD")
             echo "Signing with configured release keystore."
@@ -79,20 +102,45 @@ jobs:
             SIGN_ARGS=("-Pandroid.injected.signing.store.file=$RUNNER_TEMP/release.keystore" "-Pandroid.injected.signing.store.password=android" "-Pandroid.injected.signing.key.alias=androidkey" "-Pandroid.injected.signing.key.password=android")
             echo "::warning::No signing secrets configured - signed with an EPHEMERAL CI keystore (installable, but not updatable in place). Add ANDROID_KEYSTORE_* secrets for stable signing."
           fi
-          ./gradlew assembleRelease "${SIGN_ARGS[@]}" -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
+          ./gradlew assembleRelease bundleRelease "${SIGN_ARGS[@]}" -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
 
-      - name: Verify APK signature
+      - name: Verify APK signature and identity
+        id: verify
         run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            EXPECTED_NAME="${GITHUB_REF_NAME#v}"
+            EXPECTED_CODE="$GITHUB_RUN_NUMBER"
+          else
+            EXPECTED_NAME="0.1.2"
+            EXPECTED_CODE="1"
+          fi
           APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
           APK="$(ls android/app/build/outputs/apk/release/*.apk | head -1)"
           echo "Verifying $APK"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          CERT_SHA="$(grep -oE 'SHA-256 digest: [0-9a-f:]+' "$RUNNER_TEMP/apksigner.txt" | head -1 | awk '{print $NF}')"
+          echo "cert_sha256=$CERT_SHA" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$(sha256sum "$APK" | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          BADGING="$("$AAPT2" dump badging "$APK" | head -1)"
+          echo "badging: $BADGING"
+          case "$BADGING" in
+            *"name='app.openscan' versionCode='$EXPECTED_CODE' versionName='$EXPECTED_NAME'"*) echo "APK identity matches expected release." ;;
+            *) echo "::error::APK identity mismatch - expected app.openscan versionName='$EXPECTED_NAME' versionCode='$EXPECTED_CODE', got: $BADGING"; exit 1 ;;
+          esac
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: openscan-apk
           path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openscan-aab
+          path: android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
 
       - name: Stage release asset
@@ -114,8 +162,13 @@ jobs:
 
             Install the APK below on Android (allow installation from this source). The web/PWA build is in the repository (`npm run build`).
 
-            **Signing:** signed in CI. If no `ANDROID_KEYSTORE_*` secrets are configured this uses a per-run ephemeral keystore — installable, but a later release will need an uninstall/reinstall to update. Configure the secrets for stable update signing.
+            **Signing:** signed in CI. If no `ANDROID_KEYSTORE_*` secrets are configured this uses a per-run ephemeral keystore — installable, but a later release will need an uninstall/reinstall to update. Configure the secrets for stable update signing. Partial secret configuration fails the release instead of downgrading.
+
+            **APK SHA-256:** `${{ steps.verify.outputs.apk_sha256 }}`
+            **Signing certificate SHA-256:** `${{ steps.verify.outputs.cert_sha256 }}`
 
             Known limitations: real-device camera behaviour varies by handset; please report issues with device model + Android version.
           files: release-assets/*.apk
           fail_on_unmatched_files: true
+          overwrite_files: false
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
-  Bell,
   Camera,
   CheckCircle2,
   Cloud,
@@ -12,23 +11,20 @@ import {
   Lock,
   MessageSquarePlus,
   Moon,
-  RefreshCw,
   Share2,
   Shield,
   Sliders,
-  Smartphone,
   Sun,
   Trash2,
 } from 'lucide-react';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { clearAllVaultData, clearCacheOnly, getStorageStats } from '../db/indexedDb';
-import { TOOL_CATALOG, UI_TEXT } from '../i18n/translations';
+import { UI_TEXT } from '../i18n/translations';
 import { formatBytes } from '../services/imageEngine';
 import { benchmarkWorkerSpeed } from '../services/scanWorkerClient';
 import type {
   AccountState,
   AppSettings,
-  BuildFlavor,
   FilterPreset,
   PaperSize,
   ScanOrientation,
@@ -68,7 +64,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [benching, setBenching] = useState(false);
 
   const refreshStats = () => {
-    getStorageStats().then(setStorageStats);
+    getStorageStats()
+      .then(setStorageStats)
+      .catch(() => undefined);
   };
 
   useEffect(() => {
@@ -117,94 +115,17 @@ export const AccountView: React.FC<AccountViewProps> = ({
               {account.email} · {settings.buildFlavor.toUpperCase()} Flavor
             </p>
           </div>
-          <button
-            type="button"
-            onClick={async () => {
-              await onUpdateAccount({ ...account, lastSyncedAt: Date.now() });
-              onToast(lang === 'id' ? 'Sinkronisasi simulasi selesai.' : 'Simulated cloud sync complete.');
-            }}
-            className="min-h-[40px] px-4 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            {lang === 'id' ? 'Sinkron' : 'Sync Now'}
-          </button>
         </div>
 
-        <div className="border-t border-zinc-200 dark:border-[#1d1d1d] pt-3.5 space-y-3">
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-[#d6d6d5]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[#040404] dark:text-[#f9f8f9]">
-              <Cloud className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff]" />
-              {UI_TEXT.account.cloudSync[lang]}
+        <div className="border-t border-zinc-200 dark:border-[#1d1d1d] pt-3.5">
+          <p className="text-xs text-zinc-500 dark:text-[#d6d6d5] inline-flex items-start gap-1.5">
+            <Cloud className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff] shrink-0 mt-0.5" />
+            <span>
+              {lang === 'id'
+                ? 'Sepenuhnya lokal: tidak ada sinkronisasi cloud di build ini. Semua dokumen tetap di perangkat ini.'
+                : 'Fully local: no cloud sync in this build. All documents stay on this device.'}
             </span>
-            <span className="font-mono">
-              {account.lastSyncedAt
-                ? new Date(account.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : lang === 'id'
-                  ? 'Belum sinkron'
-                  : 'Not synced'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] p-3.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9]">Google Drive</p>
-                <p className="text-[11px] text-zinc-500 dark:text-[#d6d6d5] truncate">
-                  {account.googleConnected ? account.googleEmail : lang === 'id' ? 'Tidak terhubung' : 'Disconnected'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateAccount({ ...account, googleConnected: !account.googleConnected })
-                }
-                className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap border ${
-                  account.googleConnected
-                    ? 'border-[#0369a1] dark:border-[#a3cfff] text-[#0369a1] dark:text-[#a3cfff] bg-white dark:bg-[#0b0b0b]'
-                    : 'border-zinc-200 dark:border-[#1d1d1d] bg-white dark:bg-[#0b0b0b] text-zinc-700 dark:text-[#d6d6d5]'
-                }`}
-              >
-                {account.googleConnected
-                  ? lang === 'id'
-                    ? 'Terhubung'
-                    : 'Connected'
-                  : lang === 'id'
-                    ? 'Hubungkan'
-                    : 'Connect'}
-              </button>
-            </div>
-
-            <div className="border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] p-3.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9]">Microsoft OneDrive</p>
-                <p className="text-[11px] text-zinc-500 dark:text-[#d6d6d5] truncate">
-                  {account.microsoftConnected ? account.microsoftEmail : lang === 'id' ? 'Tidak terhubung' : 'Disconnected'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateAccount({ ...account, microsoftConnected: !account.microsoftConnected })
-                }
-                className={`min-h-[36px] px-3.5 rounded-full text-xs font-medium whitespace-nowrap border ${
-                  account.microsoftConnected
-                    ? 'border-[#0369a1] dark:border-[#a3cfff] text-[#0369a1] dark:text-[#a3cfff] bg-white dark:bg-[#0b0b0b]'
-                    : 'border-zinc-200 dark:border-[#1d1d1d] bg-white dark:bg-[#0b0b0b] text-zinc-700 dark:text-[#d6d6d5]'
-                }`}
-              >
-                {account.microsoftConnected
-                  ? lang === 'id'
-                    ? 'Terhubung'
-                    : 'Connected'
-                  : lang === 'id'
-                    ? 'Hubungkan'
-                    : 'Connect'}
-              </button>
-            </div>
-          </div>
-
-          {/* Sync toggles removed: cloud sync is simulated/local-only in this
-              build, so Auto Sync / Wi-Fi-only controls were dead UI. */}
+          </p>
         </div>
       </section>
 
@@ -340,7 +261,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
             <span>{lang === 'id' ? 'Tema' : 'Theme'}</span>
             <span className="inline-flex items-center gap-1.5 font-medium text-[#0369a1] dark:text-[#a3cfff]">
               {settings.theme === 'light' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              {settings.theme === 'light' ? 'Light' : 'Dark'}
+              {settings.theme === 'light' ? (lang === 'id' ? 'Terang' : 'Light') : lang === 'id' ? 'Gelap' : 'Dark'}
             </span>
           </button>
 
@@ -385,7 +306,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs">
             <label className="flex items-center justify-between px-1 py-1">
-              <span>Kisi (3×3 Grid)</span>
+              <span>{lang === 'id' ? 'Kisi (Grid 3×3)' : 'Grid (3×3)'}</span>
               <input
                 type="checkbox"
                 checked={settings.showGridKisi}
@@ -394,7 +315,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
               />
             </label>
             <label className="flex items-center justify-between px-1 py-1">
-              <span>Suara (Shutter)</span>
+              <span>{lang === 'id' ? 'Suara Rana' : 'Shutter Sound'}</span>
               <input
                 type="checkbox"
                 checked={settings.shutterSoundSuara}
@@ -403,7 +324,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
               />
             </label>
             <label className="flex items-center justify-between px-1 py-1">
-              <span>Ukur Rata (Level)</span>
+              <span>{lang === 'id' ? 'Ukur Rata' : 'Level'}</span>
               <input
                 type="checkbox"
                 checked={settings.showLevelUkurRata}
@@ -555,61 +476,51 @@ export const AccountView: React.FC<AccountViewProps> = ({
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium inline-flex items-center gap-1.5">
               <Shield className="w-4 h-4 text-[#0369a1] dark:text-[#a3cfff]" />
-              {lang === 'id' ? 'Keamanan Kunci PIN Aplikasi' : 'App PIN Lock Security'}
+              {lang === 'id' ? 'Kunci PIN Aplikasi' : 'App PIN Lock'}
             </span>
             <input
               type="checkbox"
               checked={settings.appLockEnabled}
-              onChange={(e) => onUpdateSettings({ ...settings, appLockEnabled: e.target.checked })}
+              aria-label={lang === 'id' ? 'Aktifkan kunci PIN aplikasi' : 'Enable app PIN lock'}
+              onChange={(e) => {
+                if (e.target.checked && !/^\d{4,6}$/.test(settings.appPin)) {
+                  onToast(
+                    lang === 'id'
+                      ? 'Atur PIN 4–6 digit terlebih dahulu.'
+                      : 'Set a 4–6 digit PIN first.'
+                  );
+                  return;
+                }
+                onUpdateSettings({ ...settings, appLockEnabled: e.target.checked });
+              }}
               className="accent-[#040404] dark:accent-[#a3cfff]"
             />
           </div>
+          <p className="text-[11px] text-zinc-500 dark:text-[#8b8b89]">
+            {lang === 'id'
+              ? 'Gerbang kasual di perangkat ini saja — PIN tersimpan di penyimpanan lokal dan bukan enkripsi.'
+              : 'Casual on-device gate only — the PIN is stored in local storage, not encrypted.'}
+          </p>
           {settings.appLockEnabled && (
             <div className="flex items-center gap-2">
               <Lock className="w-4 h-4 text-zinc-400" />
               <input
                 type="password"
+                inputMode="numeric"
+                autoComplete="off"
                 maxLength={6}
                 value={settings.appPin}
-                onChange={(e) => onUpdateSettings({ ...settings, appPin: e.target.value.replace(/\D/g, '') || '1234' })}
+                onChange={(e) => onUpdateSettings({ ...settings, appPin: e.target.value.replace(/\D/g, '') })}
                 className="w-32 border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-2.5 py-1.5 font-mono text-xs"
+                aria-label="PIN"
               />
               <span className="text-[11px] text-zinc-500 dark:text-[#d6d6d5]">4–6 digit PIN</span>
             </div>
           )}
         </div>
 
-        {/* Widget Addon */}
-        <div className="border-t border-zinc-200 dark:border-[#1d1d1d] pt-3.5 space-y-2">
-          <p className="text-xs font-medium inline-flex items-center gap-1.5">
-            <Smartphone className="w-4 h-4" />
-            {lang === 'id' ? 'Addon Widget Beranda' : 'Home Widget Shortcuts'}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {TOOL_CATALOG.slice(0, 6).map((t) => {
-              const active = settings.widgetShortcuts.includes(t.id);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    const next = active
-                      ? settings.widgetShortcuts.filter((x) => x !== t.id)
-                      : [...settings.widgetShortcuts, t.id].slice(0, 4);
-                    onUpdateSettings({ ...settings, widgetShortcuts: next });
-                  }}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-medium transition-colors ${
-                    active
-                      ? 'bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404]'
-                      : 'border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-zinc-600 dark:text-[#d6d6d5]'
-                  }`}
-                >
-                  {t.label[lang]}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {/* Home Widget Shortcuts removed: the setting had no consumer
+            anywhere (no Android widget existed), so it was dead UI. */}
 
         {/* Storage */}
         <div className="border-t border-zinc-200 dark:border-[#1d1d1d] pt-3.5 space-y-3">
@@ -625,7 +536,12 @@ export const AccountView: React.FC<AccountViewProps> = ({
             <button
               type="button"
               onClick={async () => {
-                await clearCacheOnly();
+                try {
+                  await clearCacheOnly();
+                } catch {
+                  onToast(lang === 'id' ? 'Gagal membersihkan cache.' : 'Could not clear cache.');
+                  return;
+                }
                 refreshStats();
                 onToast(lang === 'id' ? 'Cache sementara dibersihkan (Brankas aman).' : 'Temp cache cleared (Vault untouched).');
               }}
@@ -647,9 +563,18 @@ export const AccountView: React.FC<AccountViewProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  await clearAllVaultData();
-                  setConfirmClearVault(false);
-                  await onVaultCleared();
+                  try {
+                    await clearAllVaultData();
+                    setConfirmClearVault(false);
+                    await onVaultCleared();
+                  } catch {
+                    onToast(
+                      lang === 'id'
+                        ? 'Gagal menghapus data. Beberapa data mungkin sudah terhapus.'
+                        : 'Could not erase all data. Some data may already be gone.'
+                    );
+                    return;
+                  }
                   refreshStats();
                   onToast(lang === 'id' ? 'Semua data lokal dihapus.' : 'All local storage cleared.');
                 }}
@@ -681,9 +606,17 @@ export const AccountView: React.FC<AccountViewProps> = ({
         <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText('OpenScan — 100% Offline Lightweight Scanner & PDF Toolkit (MIT)');
-              onToast(lang === 'id' ? 'Teks rekomendasi disalin!' : 'Recommendation link copied!');
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText('OpenScan — 100% Offline Lightweight Scanner & PDF Toolkit (MIT)');
+                onToast(lang === 'id' ? 'Teks rekomendasi disalin!' : 'Recommendation link copied!');
+              } catch {
+                onToast(
+                  lang === 'id'
+                    ? 'Tidak dapat menyalin (izin papan klip?).'
+                    : 'Could not copy (clipboard permission?).'
+                );
+              }
             }}
             className="min-h-[44px] rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 text-xs font-medium inline-flex items-center justify-center gap-2"
           >
@@ -743,7 +676,12 @@ export const AccountView: React.FC<AccountViewProps> = ({
             <button
               type="button"
               onClick={async () => {
-                if (!feedbackText.trim()) return;
+                if (!feedbackText.trim()) {
+                  onToast(
+                    lang === 'id' ? 'Tulis masukanmu dulu.' : 'Write your feedback first.'
+                  );
+                  return;
+                }
                 await onUpdateAccount({
                   ...account,
                   feedbackLog: [
@@ -760,10 +698,18 @@ export const AccountView: React.FC<AccountViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 const md = `### [${feedbackCat.toUpperCase()}] OpenScan\n- Flavor: ${settings.buildFlavor}\n- Notes: ${feedbackText || '(empty)'}`;
-                navigator.clipboard?.writeText(md);
-                onToast(lang === 'id' ? 'Markdown GitHub Issue disalin!' : 'GitHub Issue Markdown copied!');
+                try {
+                  await navigator.clipboard.writeText(md);
+                  onToast(lang === 'id' ? 'Markdown GitHub Issue disalin!' : 'GitHub Issue Markdown copied!');
+                } catch {
+                  onToast(
+                    lang === 'id'
+                      ? 'Tidak dapat menyalin (izin papan klip?).'
+                      : 'Could not copy (clipboard permission?).'
+                  );
+                }
               }}
               className="min-h-[40px] px-4 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-xs font-medium inline-flex items-center gap-1.5"
             >

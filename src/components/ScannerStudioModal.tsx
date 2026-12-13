@@ -304,7 +304,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   // Batch & Draft Recovery States
   const [queue, setQueue] = useState<QueuedPage[]>([]);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
-  const [lastRemoved, setLastRemoved] = useState<{ item: QueuedPage; index: number } | null>(null);
+  const [lastRemoved, setLastRemoved] = useState<{
+    item: QueuedPage;
+    index: number;
+    backIdRaw?: string | null;
+  } | null>(null);
   const [savedDraft, setSavedDraft] = useState<DraftSessionPayload | null>(null);
   const [showBatchGrid, setShowBatchGrid] = useState(false);
   const [confirmDiscardBatch, setConfirmDiscardBatch] = useState(false);
@@ -335,12 +339,35 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   useEffect(() => { pasBgRef.current = pasBg; }, [pasBg]);
   useEffect(() => { pasSizeRef.current = pasSize; }, [pasSize]);
   useEffect(() => { idWatermarkRef.current = idPrivacyWatermark; }, [idPrivacyWatermark]);
+  // Same one-step-lag fix for timestamp stamp state (handlers refresh via
+  // setTimeout and captured the pre-update closure).
+  const stampSyncRef = useRef({
+    city: 'Jakarta, ID',
+    format: 'locale' as 'locale' | 'iso',
+    corner: 'bl' as TimestampCorner,
+    gps: '',
+  });
+  // (sync effects live below the stamp states they mirror)
+  // Facing the live stream was actually started with (vs requested state):
+  // a flip issued during an in-flight start is dropped by the guard, so an
+  // effect below reconciles state -> stream after the start settles.
+  const streamFacingRef = useRef<'environment' | 'user'>('environment');
+  // Latest queue length + draft-fetch sequence (resurrection guards).
+  const queueLenRef = useRef(0);
+  const draftFetchSeqRef = useRef(0);
+  // Set by inspector Upload/Sample when the user intends to RETAKE the ID
+  // back side (consumed by the next enqueueCapture).
+  const idRetakeBackRef = useRef(false);
   const [bookGutterBrighten, setBookGutterBrighten] = useState(true);
   const [bookRtlOrder, setBookRtlOrder] = useState(false);
   const [stampCity, setStampCity] = useState('Jakarta, ID');
   const [stampFormat, setStampFormat] = useState<'locale' | 'iso'>('locale');
   const [stampCorner, setStampCorner] = useState<TimestampCorner>('bl');
   const [stampGps, setStampGps] = useState<string>('');
+  useEffect(() => { stampSyncRef.current.city = stampCity; }, [stampCity]);
+  useEffect(() => { stampSyncRef.current.format = stampFormat; }, [stampFormat]);
+  useEffect(() => { stampSyncRef.current.corner = stampCorner; }, [stampCorner]);
+  useEffect(() => { stampSyncRef.current.gps = stampGps; }, [stampGps]);
   const [ocrText, setOcrText] = useState('');
   const [ocrStats, setOcrStats] = useState('');
   const [lowContrastWarn, setLowContrastWarn] = useState(false);
@@ -367,6 +394,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   const countdownIntervalRef = useRef<number | null>(null);
   const draftHadQueueRef = useRef(false);
   const draftWarnAtRef = useRef(0);
+  const draftTruncWarnRef = useRef(false);
   const resumeGuardRef = useRef(false);
   const titleTouchedRef = useRef(false);
   const telemetryRef = useRef<FrameTelemetry | null>(null);
@@ -375,6 +403,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   const startInFlightRef = useRef(false);
   const startGenRef = useRef(0);
   const captureRef = useRef<() => void>(() => {});
+  const nudgeRef = useRef<(dx: number, dy: number) => void>(() => {});
   const [documentVisible, setDocumentVisible] = useState<boolean>(
     typeof document === 'undefined' ? true : !document.hidden,
   );
@@ -425,6 +454,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   useEffect(() => {
     telemetryRef.current = telemetry;
     busyRef.current = busy;
+    queueLenRef.current = queue.length;
   });
 
   const defaultFilter: FilterPreset = settings.defaultFilter;
@@ -464,9 +494,26 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   }, [settings.timerSeconds]);
 
   useEffect(() => {
+    setAutoCapture(settings.autoCaptureSteady);
+  }, [settings.autoCaptureSteady]);
+
+  useEffect(() => {
+    setUkurRataOn(settings.showLevelUkurRata);
+  }, [settings.showLevelUkurRata]);
+
+  useEffect(() => {
     smoothQuadRef.current = null;
     quadHoldTicksRef.current = 0;
   }, [mode]);
+
+  // Keep the active mode visible in the horizontally scrolling ribbon
+  // (opened via initialMode/deep-link, end modes start off-screen).
+  useEffect(() => {
+    if (!isOpen) return;
+    document
+      .querySelector(`[data-scan-mode="${mode}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [isOpen, mode]);
 
   const stopCamera = useCallback(() => {
     // Invalidate any in-flight startCamera so a late-resolving
@@ -538,6 +585,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       setQueue([]);
       setActiveIdx(null);
       setLastRemoved(null);
+      setSavedDraft(null);
       setShowBatchGrid(false);
       setConfirmDiscardBatch(false);
       setBackIdRaw(null);
@@ -575,13 +623,23 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       setTitle(`${prefixMap[mode]}_${dateTag}_${timeTag}`);
     }
 
-    getMeta<DraftSessionPayload | null>('draft_scan_session', null).then((draft) => {
-      if (draft && draft.queue && draft.queue.length > 0) {
-        setSavedDraft(draft);
-      } else {
-        setSavedDraft(null);
-      }
-    });
+    // Sequence-guarded fetch: this effect re-runs on mode/pasSize changes
+    // mid-session; a stale resolution must not resurrect a draft the user
+    // already resumed/discarded, nor appear while a live queue exists.
+    const fetchSeq = ++draftFetchSeqRef.current;
+    getMeta<DraftSessionPayload | null>('draft_scan_session', null)
+      .then((draft) => {
+        if (fetchSeq !== draftFetchSeqRef.current) return;
+        if (queueLenRef.current > 0) return;
+        if (draft && draft.queue && draft.queue.length > 0) {
+          setSavedDraft(draft);
+        } else {
+          setSavedDraft(null);
+        }
+      })
+      .catch(() => {
+        if (fetchSeq === draftFetchSeqRef.current) setSavedDraft(null);
+      });
   }, [isOpen, mode, pasSize, stopCamera]);
 
   // Persist unsaved multi-page batch draft safely to IndexedDB (v2 payload
@@ -590,6 +648,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     if (!isOpen) return;
     if (queue.length > 0) {
       draftHadQueueRef.current = true;
+      if (queue.length > 15 && !draftTruncWarnRef.current) {
+        draftTruncWarnRef.current = true;
+        onToast(
+          language === 'id'
+            ? 'Draf otomatis hanya menyimpan 15 halaman pertama.'
+            : 'Auto-draft keeps only the first 15 pages.'
+        );
+      }
       const payload: DraftSessionPayload = {
         version: 2,
         mode,
@@ -632,6 +698,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       // cannot resurrect on next open. Guarded by had-queue so the initial
       // empty state never deletes a not-yet-resumed saved draft.
       draftHadQueueRef.current = false;
+      draftTruncWarnRef.current = false;
+      setSavedDraft(null);
       setMeta('draft_scan_session', null).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -683,7 +751,9 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       const c = telemetryCanvasRef.current;
       const r = visibleRectForVideo(zoomLevel);
       const tw = 320;
-      const th = Math.max(60, Math.min(560, Math.round((320 * r.sh) / Math.max(1, r.sw))));
+      // Preserve aspect on tall full-bleed stages (AR < 0.571 needs th>560;
+      // the old clamp vertically squashed the detection frame ~19%).
+      const th = Math.max(60, Math.min(760, Math.round((320 * r.sh) / Math.max(1, r.sw))));
       if (c.width !== tw || c.height !== th) {
         c.width = tw;
         c.height = th;
@@ -851,13 +921,25 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           },
           audio: false,
         });
-        if (gen !== startGenRef.current) {
+        if (gen !== startGenRef.current || document.hidden) {
           // Closed/hidden/flipped while awaiting permission: release this
-          // stream immediately instead of leaking a live camera.
+          // stream immediately instead of leaking a live camera. The
+          // document.hidden check covers backgrounding DURING the await,
+          // when no visibility listener is registered yet (cameraActive
+          // is still false because startCamera stopped it internally).
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
+        streamFacingRef.current = targetFacing;
+        // If the OS/browser kills the track (permission revoked, USB cam
+        // unplugged, suspend), fall back to the placeholder instead of a
+        // black "active" preview with no recovery path.
+        stream.getTracks().forEach((t) => {
+          t.addEventListener('ended', () => {
+            if (streamRef.current === stream) stopCamera();
+          });
+        });
         if (videoRef.current && videoRef.current.srcObject !== stream) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
@@ -874,6 +956,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           }
         }
         if (gen !== startGenRef.current) return;
+        if (document.hidden) {
+          stream.getTracks().forEach((t) => t.stop());
+          if (streamRef.current === stream) streamRef.current = null;
+          return;
+        }
         setCameraActive(true);
       } catch {
         if (gen !== startGenRef.current) return;
@@ -892,10 +979,23 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   const toggleCameraFacing = () => {
     const next = cameraFacing === 'environment' ? 'user' : 'environment';
     setCameraFacing(next);
-    if (cameraActive) {
+    // Clear a prior error so flipping while in the error state actually
+    // retries instead of silently doing nothing.
+    setCameraError(null);
+    if (cameraActive || !startInFlightRef.current) {
       startCamera(next);
     }
   };
+
+  // Reconcile dropped flips: if the user flipped while a start was in
+  // flight, that start resolved with the OLD facing while preview mirroring
+  // keys off the NEW state. Restart once settled when they diverge.
+  useEffect(() => {
+    if (!cameraActive || startInFlightRef.current) return;
+    if (streamFacingRef.current !== cameraFacing) {
+      void startCamera(cameraFacing);
+    }
+  }, [cameraActive, cameraFacing, startCamera]);
 
   // Auto-start the camera whenever the studio is open on the capture screen
   // (also restarts it after Add Page / Retake instead of a dead placeholder).
@@ -907,15 +1007,32 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
   // Process one ID-card side exactly like a document side (detect + warp
   // with KTP snap + filter) so front/back sheets never stretch raw frames.
+  // opts propagate the front page's manual rotation/fine-angle and the
+  // effective (low-RAM-adjusted) quality so both sheet sides match.
   const processIdSide = useCallback(
-    async (sideUrl: string, filter: FilterPreset): Promise<string> => {
+    async (
+      sideUrl: string,
+      filter: FilterPreset,
+      opts?: { rotation?: number; fineAngle?: number; quality?: ScanQuality }
+    ): Promise<string> => {
+      const quality = opts?.quality ?? sessionQuality;
       try {
         const quad = await autoDetectImageCorners(sideUrl);
         let working = sideUrl;
+        let rotation = (opts?.rotation ?? 0) + (opts?.fineAngle ?? 0);
         if (quad.confidence >= 0.55) {
-          working = await warpPerspective4Corners(sideUrl, quad.corners, orientation, sessionQuality, 'ktp');
+          working = await warpPerspective4Corners(sideUrl, quad.corners, orientation, quality, 'ktp');
+          // Warp already applied orientation; user rotation still applies
+          // on top via the filter pass below (rotation param).
+        } else {
+          // Low-confidence fallback used to stay portrait-raw and then get
+          // center cover-cropped into the landscape slot, clipping the
+          // top/bottom thirds. Rotate a portrait raw 90° CW so the whole
+          // frame lands in the slot instead.
+          const dims = await probeImageSize(sideUrl);
+          if (dims.height > dims.width && rotation === 0) rotation = 90;
         }
-        const filtered = await scaleAndFilterImage(working, filter, sessionQuality, 0, 'auto', {
+        const filtered = await scaleAndFilterImage(working, filter, quality, rotation, 'auto', {
           deGlare: true,
         });
         return filtered.dataUrl;
@@ -970,7 +1087,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       let processed = filtered.dataUrl;
 
       if (mode === 'id_card') {
-        const processedBack = backIdRaw ? await processIdSide(backIdRaw, pageConfig.filter) : null;
+        const processedBack = backIdRaw
+          ? await processIdSide(backIdRaw, pageConfig.filter, {
+              rotation: pageConfig.rotation,
+              fineAngle: pageConfig.fineAngle,
+              quality: effectiveQuality,
+            })
+          : null;
         processed = await buildIdCardSheet(processed, processedBack, defaultPaperSize);
         if (idWatermarkRef.current) {
           processed = await applyWatermarkOverlay(processed, 'FOR VERIFICATION ONLY', 0.22, true);
@@ -978,7 +1101,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       } else if (mode === 'pas_foto') {
         processed = await buildPasFotoSheet(processed, pasBgRef.current, pasSizeRef.current);
       } else if (mode === 'stempel_waktu') {
-        processed = await applyTimestampOverlay(processed, stampCity, stampFormat, stampCorner, stampGps || undefined);
+        const stamp = stampSyncRef.current;
+        processed = await applyTimestampOverlay(processed, stamp.city, stamp.format, stamp.corner, stamp.gps || undefined);
       } else if (mode === 'extract_text' || mode === 'translate') {
         const metrics = await extractLocalTextMetrics(processed);
         setOcrStats(
@@ -1030,24 +1154,50 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       setFlashPulse(true);
       setTimeout(() => setFlashPulse(false), 140);
 
-      if (mode === 'id_card' && queue.length > 0 && !backIdRaw && retakeTargetIdx === null) {
+      // ID back capture — or an explicit inspector "retake back" (Upload /
+      // Sample while a back already exists, flagged via idRetakeBackRef).
+      // Without the retake flag a second photo would be treated as a new
+      // front and silently keep the stale back.
+      const isBackCapture =
+        mode === 'id_card' &&
+        queue.length > 0 &&
+        retakeTargetIdx === null &&
+        (!backIdRaw || idRetakeBackRef.current);
+      if (isBackCapture) {
+        idRetakeBackRef.current = false;
+        const targetIdx = activeIdx ?? 0;
         setBackIdRaw(rawUrl);
         setBusy(true);
         try {
-          const cur = queue[0];
-          const frontSide = await processIdSide(cur.rawUrl, defaultFilter);
-          const backSide = await processIdSide(rawUrl, defaultFilter);
+          const cur = queue[targetIdx];
+          const effQ: ScanQuality = isLowMemoryDevice && queue.length >= 12 ? 'eco' : sessionQuality;
+          const frontSide = await processIdSide(cur.rawUrl, cur.filter, {
+            rotation: cur.rotation,
+            fineAngle: cur.fineAngle,
+            quality: effQ,
+          });
+          const backSide = await processIdSide(rawUrl, cur.filter, {
+            rotation: cur.rotation,
+            fineAngle: cur.fineAngle,
+            quality: effQ,
+          });
           let backSheet = await buildIdCardSheet(frontSide, backSide, defaultPaperSize);
           if (idPrivacyWatermark) {
             backSheet = await applyWatermarkOverlay(backSheet, 'FOR VERIFICATION ONLY', 0.22, true);
           }
           setQueue((prev) =>
             prev.map((q, i) =>
-              i === 0 ? { ...q, processedUrl: backSheet, bytes: estimateDataUrlBytes(backSheet) } : q
+              i === targetIdx ? { ...q, processedUrl: backSheet, bytes: estimateDataUrlBytes(backSheet) } : q
             )
           );
-          setActiveIdx(0);
+          setActiveIdx(targetIdx);
           stopCamera();
+        } catch {
+          onToast(
+            language === 'id'
+              ? 'Gagal memproses sisi belakang KTP.'
+              : 'Could not process the ID back side.'
+          );
         } finally {
           setBusy(false);
         }
@@ -1127,6 +1277,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           }
           return next;
         });
+      } catch {
+        // Processing failures used to vanish (try/finally only): the shutter
+        // sound/haptic already played, so the user believed it captured.
+        onToast(
+          language === 'id'
+            ? 'Gagal memproses jepretan. Coba lagi.'
+            : 'Could not process that capture. Please try again.'
+        );
       } finally {
         setBusy(false);
       }
@@ -1145,8 +1303,20 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       processIdSide,
       pageMode,
       stopCamera,
+      activeIdx,
+      isLowMemoryDevice,
+      sessionQuality,
+      onToast,
+      language,
     ]
   );
+
+  // Always-fresh enqueue for multi-file gallery loops (the closure captured
+  // at loop start sees pre-loop queue/back state for files 2..n).
+  const enqueueRef = useRef(enqueueCapture);
+  useEffect(() => {
+    enqueueRef.current = enqueueCapture;
+  });
 
   const captureFromVideoNow = useCallback(() => {
     const video = videoRef.current;
@@ -1155,16 +1325,24 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     // then digital zoom inset) — what you see is what you get.
     const r = visibleRectForVideo(zoomLevel);
 
+    // Cap the stored raw at 2560px long side (matches gallery normalize +
+    // warp source cap): devices returning 4K frames otherwise persist a
+    // multi-MB raw per page in the draft queue.
+    const capScale = Math.min(1, 2560 / Math.max(r.sw, r.sh));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(2, r.sw);
-    canvas.height = Math.max(2, r.sh);
+    canvas.width = Math.max(2, Math.round(r.sw * capScale));
+    canvas.height = Math.max(2, Math.round(r.sh * capScale));
     const ctx = canvas.getContext('2d')!;
     ctx.resetTransform();
     if (evBias !== 0) {
       ctx.filter = `brightness(${1 + evBias * 0.16})`;
     }
     ctx.drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, canvas.width, canvas.height);
-    enqueueCapture(canvas.toDataURL('image/jpeg', 0.95), { width: canvas.width, height: canvas.height });
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    const dims = { width: canvas.width, height: canvas.height };
+    canvas.width = 1;
+    canvas.height = 1;
+    enqueueCapture(dataUrl, dims);
   }, [enqueueCapture, zoomLevel, evBias, visibleRectForVideo]);
 
   // Always-fresh capture for the countdown closure (zoom/EV may change
@@ -1177,9 +1355,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     const sample =
       mode === 'id_card'
         ? generateSampleCanvasImage(
-            queue.length > 0 && !backIdRaw ? 'KTP BELAKANG / BACK' : 'KARTU TANDA PENDUDUK',
+            queue.length > 0 && (!backIdRaw || idRetakeBackRef.current)
+              ? 'KTP BELAKANG / BACK'
+              : 'KARTU TANDA PENDUDUK',
             'REPUBLIK INDONESIA',
-            queue.length > 0 && !backIdRaw
+            queue.length > 0 && (!backIdRaw || idRetakeBackRef.current)
               ? ['Gol. Darah: O', 'Pekerjaan: Mahasiswa', 'Kewarganegaraan: WNI']
               : ['NIK  : 3201051908990002', 'Nama : SITI RAHMAWATI', 'Tanggal: 17-08-2026 · Rp 125.000'],
             'ktp'
@@ -1310,6 +1490,15 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           setCountdown(null);
           return;
         }
+        // Topmost layer first: batch grid sits above the crop editor.
+        if (showBatchGrid) {
+          if (confirmDiscardBatch) {
+            setConfirmDiscardBatch(false);
+          } else {
+            setShowBatchGrid(false);
+          }
+          return;
+        }
         if (editingCorners) {
           const snap = cornersSnapshotRef.current;
           if (snap && activeIdx !== null) {
@@ -1323,21 +1512,46 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           setEditingCorners(false);
           return;
         }
-        if (showBatchGrid) {
-          setShowBatchGrid(false);
-          setConfirmDiscardBatch(false);
+        if (retakeTargetIdx !== null) {
+          setRetakeTargetIdx(null);
+          setActiveIdx(retakeTargetIdx);
           return;
         }
         stopCamera();
         onClose();
         return;
       }
+      // Arrow keys nudge the selected crop corner while editing.
+      if (editingCorners && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const step = e.shiftKey ? 0.001 : 0.005;
+        if (e.key === 'ArrowLeft') nudgeRef.current(-step, 0);
+        else if (e.key === 'ArrowRight') nudgeRef.current(step, 0);
+        else if (e.key === 'ArrowUp') nudgeRef.current(0, -step);
+        else nudgeRef.current(0, step);
+        return;
+      }
       if (activeIdx !== null || showBatchGrid) return;
       if (e.repeat) return;
+      const isVolumeKey =
+        e.key === 'AudioVolumeUp' ||
+        e.key === 'AudioVolumeDown' ||
+        e.key === 'VolumeUp' ||
+        e.key === 'VolumeDown' ||
+        e.code === 'VolumeUp' ||
+        e.code === 'VolumeDown';
+      // Volume keys always shutter (checked BEFORE the focus guard, which
+      // is Space/Enter-only semantics — after tapping a control, focus sits
+      // on it and previously killed the volume shutter entirely).
+      if (isVolumeKey) {
+        e.preventDefault();
+        handleShutterClick();
+        return;
+      }
       const target = e.target as HTMLElement | null;
-      // Space on a focused control must activate THAT control, not the shutter.
+      // Space/Enter on a focused control must activate THAT control.
       if (target?.closest?.('button, a, input, textarea, select, [contenteditable="true"]')) return;
-      if (e.code === 'Space' || e.key === 'AudioVolumeUp' || e.key === 'AudioVolumeDown') {
+      if (e.code === 'Space' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         handleShutterClick();
       }
@@ -1348,6 +1562,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     isOpen,
     activeIdx,
     showBatchGrid,
+    confirmDiscardBatch,
+    retakeTargetIdx,
     handleShutterClick,
     comparingOriginal,
     editingCorners,
@@ -1369,8 +1585,12 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       // render cannot overwrite the newest settings.
       if (seq !== refreshSeqRef.current) return;
       setQueue((prev) =>
-        prev.map((q, idx) =>
-          idx === targetIdx
+        prev.map((q, idx) => {
+          // Stale-index guard: if pages were moved/removed during the await,
+          // targetIdx may now hold a different page — never overwrite it
+          // with this snapshot.
+          if (idx === targetIdx && q.id !== current.id) return q;
+          return idx === targetIdx
             ? {
                 ...current,
                 processedUrl: res.url,
@@ -1378,9 +1598,15 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 lineBoxes: res.lineBoxes,
                 detectedQr: res.detectedQr,
               }
-            : q
-        )
+            : q;
+        })
       );
+    } catch {
+      if (seq === refreshSeqRef.current) {
+        onToast(
+          language === 'id' ? 'Gagal memperbarui halaman.' : 'Could not update that page.'
+        );
+      }
     } finally {
       if (seq === refreshSeqRef.current) setBusy(false);
     }
@@ -1390,29 +1616,34 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     if (!activePage || queue.length < 2) return;
     setBusy(true);
     try {
-      const updated = await Promise.all(
-        queue.map(async (q) => {
-          const next = {
-            ...q,
-            filter: activePage.filter,
-            removeShadows: activePage.removeShadows,
-            autoWhiteBalance: activePage.autoWhiteBalance,
-            deGlare: activePage.deGlare,
-          };
-          const res = await processPageItem(next);
-          return {
-            ...next,
-            processedUrl: res.url,
-            bytes: res.bytes,
-            lineBoxes: res.lineBoxes,
-          };
-        })
-      );
+      // Sequential: Promise.all here allocated every page's buffers up front
+      // while they queued behind the serialized worker (OOM on 2GB devices).
+      const updated: QueuedPage[] = [];
+      for (const q of queue) {
+        const next = {
+          ...q,
+          filter: activePage.filter,
+          removeShadows: activePage.removeShadows,
+          autoWhiteBalance: activePage.autoWhiteBalance,
+          deGlare: activePage.deGlare,
+        };
+        const res = await processPageItem(next);
+        updated.push({
+          ...next,
+          processedUrl: res.url,
+          bytes: res.bytes,
+          lineBoxes: res.lineBoxes,
+        });
+      }
       setQueue(updated);
       onToast(
         language === 'id'
           ? `Preset diterapkan ke ${updated.length} halaman.`
           : `Applied preset to all ${updated.length} pages.`
+      );
+    } catch {
+      onToast(
+        language === 'id' ? 'Gagal menerapkan preset ke semua halaman.' : 'Could not apply preset to all pages.'
       );
     } finally {
       setBusy(false);
@@ -1425,28 +1656,32 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     try {
       const targetCorners = activePage.corners;
       const targetSnap = activePage.aspectSnap;
-      const updated = await Promise.all(
-        queue.map(async (q) => {
-          const next = {
-            ...q,
-            corners: targetCorners,
-            aspectSnap: targetSnap,
-            warped: true,
-          };
-          const res = await processPageItem(next);
-          return {
-            ...next,
-            processedUrl: res.url,
-            bytes: res.bytes,
-          };
-        })
-      );
+      // Sequential (same OOM rationale as applyFilterToAllPages).
+      const updated: QueuedPage[] = [];
+      for (const q of queue) {
+        const next = {
+          ...q,
+          corners: targetCorners,
+          aspectSnap: targetSnap,
+          warped: true,
+        };
+        const res = await processPageItem(next);
+        updated.push({
+          ...next,
+          processedUrl: res.url,
+          bytes: res.bytes,
+        });
+      }
       setQueue(updated);
       setEditingCorners(false);
       onToast(
         language === 'id'
           ? `Batas 4 sudut diterapkan ke ${updated.length} halaman.`
           : `Applied 4-corner bounds to ${updated.length} pages.`
+      );
+    } catch {
+      onToast(
+        language === 'id' ? 'Gagal menerapkan batas ke semua halaman.' : 'Could not apply bounds to all pages.'
       );
     } finally {
       setBusy(false);
@@ -1456,13 +1691,26 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
   const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
+    if (files.length === 0) {
+      // Picker cancelled: drop any retake-back intent set by the button.
+      idRetakeBackRef.current = false;
+      return;
+    }
     // Sequential (preserves order, avoids stale-closure races) and each file
     // is EXIF-normalized once at ingest so downstream canvas code can trust
     // dimensions === drawn pixels in every browser.
     for (const file of files) {
+      if (file.size > 32 * 1024 * 1024) {
+        onToast(
+          language === 'id'
+            ? 'Gambar terlalu besar (maks 32 MB).'
+            : 'Image too large (max 32 MB).'
+        );
+        continue;
+      }
       try {
         const normalized = await normalizeImageBlobToDataUrl(file);
-        await enqueueCapture(normalized);
+        await enqueueRef.current(normalized);
       } catch {
         try {
           const legacy = await new Promise<string>((resolve, reject) => {
@@ -1471,7 +1719,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             reader.onerror = () => reject(reader.error);
             reader.readAsDataURL(file);
           });
-          await enqueueCapture(legacy);
+          await enqueueRef.current(legacy);
         } catch {
           onToast(
             language === 'id' ? 'Gagal membuka gambar.' : 'Could not open that image.',
@@ -1507,6 +1755,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     };
     setQueue((prev) => prev.map((q, idx) => (idx === activeIdx ? { ...q, corners: nextCorners } : q)));
   };
+  nudgeRef.current = nudgeSelectedCorner;
 
   const moveQueuePage = (idx: number, delta: -1 | 1) => {
     const target = idx + delta;
@@ -1525,25 +1774,42 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     const removedItem = queue[idx];
     if (!removedItem) return;
     // Deleting the ID front must not leave a stale back side attached to
-    // the next front capture.
+    // the next front capture. Stash it so Undo can restore the pair.
+    const stashedBack = mode === 'id_card' && idx === 0 ? backIdRaw : undefined;
     if (mode === 'id_card' && idx === 0) setBackIdRaw(null);
-    setLastRemoved({ item: removedItem, index: idx });
+    setLastRemoved({ item: removedItem, index: idx, backIdRaw: stashedBack });
     setQueue((prev) => prev.filter((_, i) => i !== idx));
     if (activeIdx === idx) {
       setActiveIdx(null);
+      // Leaving the page that was being crop-edited must not leak its
+      // snapshot onto the next page the user opens.
+      setEditingCorners(false);
+      setDraggingCorner(null);
+      cornersSnapshotRef.current = null;
     } else if (activeIdx !== null && activeIdx > idx) {
       setActiveIdx(activeIdx - 1);
+    }
+    if (queue.length === 1) {
+      // Queue becomes empty: a stale recovered-draft banner must not offer
+      // to resurrect pages the user just deleted one by one.
+      draftFetchSeqRef.current++;
+      setSavedDraft(null);
     }
   };
 
   const undoRemovePage = () => {
     if (!lastRemoved) return;
-    const { item, index } = lastRemoved;
+    const { item, index, backIdRaw: stashedBack } = lastRemoved;
+    const insertAt = Math.min(index, queue.length);
     setQueue((prev) => {
       const copy = [...prev];
       copy.splice(Math.min(index, copy.length), 0, item);
       return copy;
     });
+    if (stashedBack !== undefined) setBackIdRaw(stashedBack);
+    if (activeIdx !== null && insertAt <= activeIdx) {
+      setActiveIdx(activeIdx + 1);
+    }
     setLastRemoved(null);
   };
 
@@ -1564,6 +1830,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
   const handleSplitActivePage = async (axis: 'vertical' | 'horizontal') => {
     if (activeIdx === null || !activePage) return;
+    const targetId = activePage.id;
+    const targetIdx = activeIdx;
+    setEditingCorners(false);
+    setDraggingCorner(null);
+    cornersSnapshotRef.current = null;
     setBusy(true);
     try {
       // Split the RAW image and reset geometry: halves must not inherit the
@@ -1605,12 +1876,29 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
         lineBoxes: processedB.lineBoxes,
         detectedQr: processedB.detectedQr,
       };
+      let applied = false;
       setQueue((prev) => {
+        // Stale-index guard: queue changed during the awaits — only splice
+        // when the original page still sits at the captured index.
+        if (!prev[targetIdx] || prev[targetIdx].id !== targetId) return prev;
+        applied = true;
         const copy = [...prev];
-        copy.splice(activeIdx, 1, itemA, itemB);
+        copy.splice(targetIdx, 1, itemA, itemB);
         return copy;
       });
-      onToast(language === 'id' ? 'Halaman dibelah menjadi 2.' : 'Split page into 2.');
+      if (applied) {
+        onToast(language === 'id' ? 'Halaman dibelah menjadi 2.' : 'Split page into 2.');
+      } else {
+        onToast(
+          language === 'id'
+            ? 'Halaman berubah saat dibelah — dibatalkan.'
+            : 'Page changed while splitting — cancelled.'
+        );
+      }
+    } catch {
+      onToast(
+        language === 'id' ? 'Gagal membelah halaman.' : 'Could not split that page.'
+      );
     } finally {
       setBusy(false);
     }
@@ -1622,7 +1910,9 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       await navigator.clipboard.writeText(text);
       onToast(language === 'id' ? `${label} disalin.` : `${label} copied.`);
     } catch {
-      onToast(label);
+      onToast(
+        language === 'id' ? 'Tidak dapat menyalin (izin papan klip?).' : 'Could not copy (clipboard permission?).'
+      );
     }
   };
 
@@ -1638,12 +1928,13 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
   const requestOfflineGps = () => {
     if (!navigator.geolocation) {
-      onToast('Geolocation unavailable.');
+      onToast(language === 'id' ? 'Layanan lokasi tidak tersedia.' : 'Geolocation unavailable.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const coords = `${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
+        stampSyncRef.current.gps = coords;
         setStampGps(coords);
         refreshActivePage({});
       },
@@ -1680,28 +1971,31 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
         finalEntries = splitEntries;
       }
 
-      const pages = await Promise.all(
-        finalEntries.map(async (entry, idx) => {
-          const thumb = await makeThumbnail300(entry.url);
-          const baseText =
-            mode === 'rumus'
-              ? `${mathInput} => ${mathSolution.result}`
-              : mode === 'translate'
-                ? `${translateSource} -> ${translateOfflineText(translateSource, translateDir)}`
-                : ocrText || `${title} (${mode})`;
-          const combinedOcr = entry.caption.trim() ? `${entry.caption.trim()} — ${baseText}` : baseText;
-          return {
-            id: `pg-${Date.now()}-${idx}`,
-            pageIndex: idx,
-            imageDataUrl: entry.url,
-            ocrText: combinedOcr,
-            width: thumb.width,
-            height: thumb.height,
-          };
-        })
-      );
-
-      const firstThumb = await makeThumbnail300(finalEntries[0].url);
+      // Sequential thumbnails: Promise.all decoded every page concurrently
+      // (20 full-res decodes just for width/height — OOM on 2GB devices).
+      const pages: DocumentItem['pages'] = [];
+      let firstThumbUrl = '';
+      for (let idx = 0; idx < finalEntries.length; idx++) {
+        const entry = finalEntries[idx];
+        const thumb = await makeThumbnail300(entry.url);
+        if (idx === 0) firstThumbUrl = thumb.thumbUrl;
+        const baseText =
+          mode === 'rumus'
+            ? `${mathInput} => ${mathSolution.result}`
+            : mode === 'translate'
+              ? `${translateSource} -> ${translateOfflineText(translateSource, translateDir)}`
+              : ocrText || `${title} (${mode})`;
+        const combinedOcr = entry.caption.trim() ? `${entry.caption.trim()} — ${baseText}` : baseText;
+        pages.push({
+          id: `pg-${Date.now()}-${idx}`,
+          pageIndex: idx,
+          imageDataUrl: entry.url,
+          ocrText: combinedOcr,
+          width: thumb.width,
+          height: thumb.height,
+        });
+      }
+      const firstThumb = { thumbUrl: firstThumbUrl };
       const totalBytes = finalEntries.reduce((acc, u) => acc + estimateDataUrlBytes(u.url), 0);
 
       const newDoc: DocumentItem = {
@@ -1723,7 +2017,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       };
 
       await onSaveDocument(newDoc);
-      await setMeta('draft_scan_session', null);
+      // Draft clear in its own try: a failure here must not report a
+      // successful document save as failed (which invited duplicate saves).
+      try {
+        await setMeta('draft_scan_session', null);
+      } catch {
+        /* draft will be cleared by the empty-queue effect / next open */
+      }
+      draftFetchSeqRef.current++;
       setSavedDraft(null);
       onToast(
         language === 'id'
@@ -1789,7 +2090,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     const idL = language === 'id';
     if (!telemetry) return idL ? 'Arahkan kamera ke dokumen' : 'Point the camera at a document';
     if (telemetry.lowLight)
-      return idL ? 'Terlalu gelap — cari cahaya atau ketuk Fill' : 'Too dark — find more light or tap Fill';
+      return idL ? 'Terlalu gelap — cari cahaya atau ketuk Isi' : 'Too dark — find more light or tap Fill';
     if (telemetry.glareRatio > 0.08)
       return idL ? 'Silau — miringkan HP sedikit' : 'Glare — tilt the phone a little';
     if (telemetry.blurStatus === 'blurry') return idL ? 'Tahan tetap' : 'Hold steady';
@@ -1822,15 +2123,21 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={language === 'id' ? 'Studio Pemindai' : 'Scanner Studio'}
-      className="fixed inset-0 z-50 flex flex-col bg-[#000000] text-[#f9f8f9] select-none pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]"
+      className={
+        isCaptureView
+          ? // Capture: safe-areas applied exactly once (HUD top / deck
+            // bottom / side vars below); root itself stays full-bleed.
+            'fixed inset-0 z-50 flex flex-col bg-[#000000] text-[#f9f8f9] select-none pl-[var(--sal)] pr-[var(--sar)]'
+          : 'fixed inset-0 z-50 flex flex-col bg-[#000000] text-[#f9f8f9] select-none pb-[var(--sab)] pt-[var(--sat)]'
+      }
     >
-      {flashPulse && <div className="pointer-events-none fixed inset-0 z-50 bg-white/80" />}
+      {flashPulse && <div className="pointer-events-none fixed inset-0 z-[60] bg-white/80" />}
 
       {/* Top Camera HUD */}
       <div
         className={
           isCaptureView
-            ? 'absolute inset-x-0 top-0 z-40 flex items-center justify-between gap-2 px-3 py-2 pt-[calc(0.5rem+env(safe-area-inset-top))] bg-gradient-to-b from-black/75 via-black/35 to-transparent'
+            ? 'absolute inset-x-0 top-0 z-40 flex items-center justify-between gap-2 px-3 py-2 pt-[calc(0.5rem+var(--sat))] pl-[calc(0.75rem+var(--sal))] pr-[calc(0.75rem+var(--sar))] bg-gradient-to-b from-black/75 via-black/35 to-transparent lg:left-1/2 lg:right-auto lg:w-[min(100vw,900px)] lg:-translate-x-1/2'
             : 'flex items-center justify-between gap-2 px-3 py-2 border-b border-[#1d1d1d] bg-[#0b0b0b]'
         }
       >
@@ -1840,8 +2147,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             stopCamera();
             onClose();
           }}
-          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#d6d6d5] hover:bg-[#161616] shrink-0"
-          aria-label="Close Studio"
+          className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#d6d6d5] bg-[#000000]/60 hover:bg-[#161616] shrink-0"
+          aria-label={language === 'id' ? 'Tutup Studio' : 'Close Studio'}
         >
           <X className="w-5 h-5" />
         </button>
@@ -1856,10 +2163,18 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 ? 'bg-[#ededed] text-[#040404]'
                 : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5]'
             }`}
-            aria-label="Flash Mode"
+            aria-label={`Flash mode: ${flashMode}`}
           >
             <Flashlight className="w-3.5 h-3.5" />
-            {flashMode === 'off' ? (language === 'id' ? 'Mati' : 'Off') : flashMode === 'led' ? 'LED' : 'Fill'}
+            {flashMode === 'off'
+              ? language === 'id'
+                ? 'Mati'
+                : 'Off'
+              : flashMode === 'led'
+                ? 'LED'
+                : language === 'id'
+                  ? 'Isi'
+                  : 'Fill'}
           </button>
 
           <button
@@ -1868,7 +2183,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             className={`min-h-[36px] px-3 rounded-full text-[11px] font-mono font-medium inline-flex items-center gap-1 whitespace-nowrap ${
               evBias !== 0 ? 'bg-[#ededed] text-[#040404]' : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5]'
             }`}
-            aria-label="Exposure EV"
+            aria-label={`Exposure EV: ${evBias > 0 ? '+1' : evBias < 0 ? '-1' : '0'}`}
           >
             <SunMedium className="w-3.5 h-3.5" />
             {evBias === 0 ? 'EV' : evBias > 0 ? '+1' : '-1'}
@@ -1880,7 +2195,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             className={`min-h-[36px] px-3 rounded-full text-[11px] font-mono font-medium inline-flex items-center gap-1 whitespace-nowrap ${
               timerSec > 0 ? 'bg-[#ededed] text-[#040404]' : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5]'
             }`}
-            aria-label="Timer"
+            aria-label={`Timer: ${timerSec > 0 ? `${timerSec}s` : 'off'}`}
           >
             <Timer className="w-3.5 h-3.5" />
             {timerSec > 0 ? `${timerSec}s` : language === 'id' ? 'Mati' : 'Off'}
@@ -1906,7 +2221,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             type="button"
             onClick={cycleOrientation}
             className="min-h-[36px] px-3 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#f9f8f9] text-[11px] font-medium whitespace-nowrap"
-            aria-label="Scan Orientation"
+            aria-label={`Scan orientation: ${orientation}`}
           >
             {orientation === 'auto'
               ? language === 'id'
@@ -1925,7 +2240,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 ? 'bg-[#ededed] text-[#040404]'
                 : 'border border-[#1d1d1d] bg-[#000000] text-[#d6d6d5]'
             }`}
-            aria-label="Grid Mode"
+            aria-label={`Grid: ${kisiPattern}`}
           >
             <Grid3x3 className="w-3.5 h-3.5" />
             {kisiPattern === 'off' ? (language === 'id' ? 'Kisi' : 'Grid') : kisiPattern}
@@ -1969,15 +2284,16 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             type="button"
             onClick={cycleSessionQuality}
             className="min-h-[36px] px-3 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#a3cfff] text-[11px] font-mono uppercase whitespace-nowrap"
-            aria-label="Scan Quality"
+            aria-label={`Scan quality: ${sessionQuality}`}
           >
             {sessionQuality === 'balanced' ? 'BAL' : sessionQuality.toUpperCase()}
           </button>
 
           <button
             type="button"
+            disabled={busy}
             onClick={triggerSampleCapture}
-            className="min-h-[36px] px-3 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#a3cfff] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap"
+            className="min-h-[36px] px-3 rounded-full border border-[#1d1d1d] bg-[#000000] text-[#a3cfff] text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap disabled:opacity-40"
             aria-label={language === 'id' ? 'Contoh jepretan' : 'Sample capture'}
           >
             <Sparkles className="w-3.5 h-3.5" />
@@ -2004,7 +2320,9 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
       <div
         className={
           isCaptureView
-            ? 'flex-1 min-h-0 relative overflow-hidden'
+            ? `flex-1 min-h-0 relative overflow-hidden lg:mx-auto lg:w-full ${
+                isLandscapeTarget ? 'lg:max-w-[min(100vw,160dvh)]' : 'lg:max-w-[min(100vw,75dvh)]'
+              }`
             : 'flex-1 overflow-y-auto flex flex-col items-center justify-center p-3 gap-2.5'
         }
       >
@@ -2035,7 +2353,17 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       setActiveIdx(null);
                       setShowBatchGrid(false);
                       setConfirmDiscardBatch(false);
-                      await setMeta('draft_scan_session', null);
+                      // Full reset: stale undo/back/crop state must not
+                      // resurrect discarded pages or pair an old ID back
+                      // with the next front capture.
+                      setLastRemoved(null);
+                      setBackIdRaw(null);
+                      setEditingCorners(false);
+                      setDraggingCorner(null);
+                      cornersSnapshotRef.current = null;
+                      draftFetchSeqRef.current++;
+                      setSavedDraft(null);
+                      await setMeta('draft_scan_session', null).catch(() => {});
                     }}
                     className="px-3 py-1.5 rounded-full bg-[#ef4444] text-white text-xs font-medium"
                   >
@@ -2089,7 +2417,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
           <div className="absolute inset-0">
             {/* Banners float over the preview under the HUD (capture view is
                 full-bleed; taps pass through except on the banners). */}
-            <div className="absolute inset-x-3 top-[calc(68px+env(safe-area-inset-top))] z-30 space-y-2 pointer-events-none [&>*]:pointer-events-auto">
+            <div className="absolute inset-x-3 top-[calc(68px+var(--sat))] z-30 space-y-2 pointer-events-none [&>*]:pointer-events-auto">
             {/* Resume Unsaved Draft Banner */}
             {savedDraft && queue.length === 0 && (
               <div className="w-full border border-[#1d1d1d] bg-[#0b0b0b] px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -2102,8 +2430,9 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                   <button
                     type="button"
                     onClick={async () => {
+                      draftFetchSeqRef.current++;
                       setSavedDraft(null);
-                      await setMeta('draft_scan_session', null);
+                      await setMeta('draft_scan_session', null).catch(() => {});
                     }}
                     className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] text-[11px] text-[#d6d6d5]"
                   >
@@ -2124,9 +2453,16 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       }
                       resumeGuardRef.current = true;
                       titleTouchedRef.current = true;
-                      setMode(savedDraft.mode);
-                      setCameraFacing(savedDraft.mode === 'pas_foto' ? 'user' : 'environment');
-                      setTitle(savedDraft.title);
+                      // Validate mode/title: a corrupt draft must not poison
+                      // mode fallbacks or crash render with a non-string.
+                      const validModes: ScanModeId[] = [
+                        'document', 'id_card', 'extract_text', 'pas_foto', 'rumus',
+                        'translate', 'buku', 'slide', 'papan_tulis', 'stempel_waktu',
+                      ];
+                      const resumeMode = validModes.includes(savedDraft.mode) ? savedDraft.mode : mode;
+                      setMode(resumeMode);
+                      setCameraFacing(resumeMode === 'pas_foto' ? 'user' : 'environment');
+                      if (typeof savedDraft.title === 'string') setTitle(savedDraft.title);
                       if (savedDraft.pageMode === 'single' || savedDraft.pageMode === 'multi') {
                         setPageMode(savedDraft.pageMode);
                       }
@@ -2167,23 +2503,23 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                       ) {
                         setStampCorner(savedDraft.stampCorner);
                       }
-                      if (savedDraft.stampGps !== undefined) setStampGps(savedDraft.stampGps);
-                      if (savedDraft.ocrText !== undefined) setOcrText(savedDraft.ocrText);
-                      if (savedDraft.ocrStats !== undefined) setOcrStats(savedDraft.ocrStats);
+                      if (typeof savedDraft.stampGps === 'string') setStampGps(savedDraft.stampGps);
+                      if (typeof savedDraft.ocrText === 'string') setOcrText(savedDraft.ocrText);
+                      if (typeof savedDraft.ocrStats === 'string') setOcrStats(savedDraft.ocrStats);
                       if (typeof savedDraft.lowContrastWarn === 'boolean') {
                         setLowContrastWarn(savedDraft.lowContrastWarn);
                       }
                       if (typeof savedDraft.showLineBoxes === 'boolean') {
                         setShowLineBoxes(savedDraft.showLineBoxes);
                       }
-                      if (savedDraft.mathInput !== undefined) {
+                      if (typeof savedDraft.mathInput === 'string') {
                         setMathInput(savedDraft.mathInput);
                         setMathSolution(solveMathExpression(savedDraft.mathInput));
                       }
                       if (savedDraft.translateDir === 'id_to_en' || savedDraft.translateDir === 'en_to_id') {
                         setTranslateDir(savedDraft.translateDir);
                       }
-                      if (savedDraft.translateSource !== undefined) {
+                      if (typeof savedDraft.translateSource === 'string') {
                         setTranslateSource(savedDraft.translateSource);
                       }
                       setQueue(normalizedQueue);
@@ -2265,14 +2601,17 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <video
                   ref={attachVideoRef}
                   autoPlay
+                  muted
                   playsInline
                   style={{
                     // Front camera: mirror the PREVIEW only (capture stays raw
                     // so document text/IDs are never mirror-reversed).
+                    // No CSS transition on the zoom transform: a 100ms lag
+                    // made pinch/capture/tap-focus disagree mid-gesture.
                     transform: `scale(${zoomLevel}) scaleX(${cameraFacing === 'user' ? -1 : 1})`,
                     filter: evBias !== 0 ? `brightness(${1 + evBias * 0.16})` : undefined,
                   }}
-                  className="w-full h-full object-cover transition-transform duration-100"
+                  className="w-full h-full object-cover"
                 />
               ) : (
                 <div className="p-6 text-center space-y-3">
@@ -2365,7 +2704,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
               {/* Mode-Specific Viewfinder Guides */}
               {mode === 'id_card' && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-                  <div className="w-full max-w-[300px] aspect-[1.586/1] border-2 border-dashed border-[#a3cfff]/80 flex items-end justify-center pb-2 bg-[#000000]/15">
+                  <div className="w-full max-w-[300px] lg:max-w-[340px] aspect-[1.586/1] border-2 border-dashed border-[#a3cfff]/80 flex items-end justify-center pb-2 bg-[#000000]/15">
                     <span className="px-2 py-0.5 bg-[#000000]/80 text-[10px] font-mono text-[#a3cfff]">
                       {queue.length > 0 && !backIdRaw ? 'BACK / BELAKANG (CR-80)' : 'FRONT / DEPAN (CR-80)'}
                     </span>
@@ -2401,6 +2740,27 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     <div className="w-[1.5px] flex-1 border-l-2 border-dashed border-[#a3cfff]/85 my-1" />
                   </div>
                 </>
+              )}
+
+              {mode === 'slide' && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <div
+                    style={{ aspectRatio: '16/9', width: 'min(94cqw, calc(56cqh * 1.7778))' }}
+                    className="relative border-2 border-dashed border-[#a3cfff]/70 flex items-end justify-center pb-1.5"
+                  >
+                    <span className="px-1.5 py-0.5 bg-[#000000]/70 text-[10px] font-mono text-[#a3cfff]">
+                      16:9 · {language === 'id' ? 'paskan layar di dalam bingkai' : 'fit the screen inside'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {mode === 'papan_tulis' && (
+                <div className="pointer-events-none absolute inset-x-[5%] inset-y-[8%] border-2 border-dashed border-[#a3cfff]/70 flex items-end justify-center pb-1.5">
+                  <span className="px-1.5 py-0.5 bg-[#000000]/70 text-[10px] font-mono text-[#a3cfff]">
+                    {language === 'id' ? 'paskan papan di dalam bingkai' : 'fit the board inside'}
+                  </span>
+                </div>
               )}
 
               {/* Tap-to-Focus Reticle */}
@@ -2458,7 +2818,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
               {/* Live Telemetry Top Overlay */}
               {cameraActive && (
-                <div className="pointer-events-none absolute top-[calc(64px+env(safe-area-inset-top))] left-2 right-2 flex items-center justify-between gap-2 text-[10px] font-mono">
+                <div className="pointer-events-none absolute top-[calc(112px+var(--sat))] left-2 right-2 flex items-center justify-between gap-2 text-[10px] font-mono">
                   <span
                     className={`px-2 py-0.5 bg-[#000000]/80 ${
                       telemetry?.lowLight || telemetry?.blurStatus === 'blurry'
@@ -2494,15 +2854,26 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
             {/* Default-camera bottom deck: mode ribbon, hint, zoom, page
                 mode, tray and shutter float over the full-bleed preview. */}
-            <div className="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-10 pb-[env(safe-area-inset-bottom)]">
+            <div className="absolute inset-x-0 bottom-0 z-30 flex flex-col max-h-[62%] overflow-y-auto pointer-events-none [&>*]:pointer-events-auto bg-gradient-to-t from-black/85 via-black/45 to-transparent pt-10 pb-[var(--sab)]">
             {/* Scan Mode Ribbon — above the shutter, like a stock camera */}
-            <div className="flex items-center gap-1.5 overflow-x-auto px-3 pb-2">
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto px-3 pb-2 lg:justify-center"
+              role="radiogroup"
+              aria-label={language === 'id' ? 'Mode pindai' : 'Scan mode'}
+            >
         {SCAN_MODES.map((m) => (
           <button
             key={m.id}
             type="button"
+            role="radio"
+            aria-checked={mode === m.id}
+            data-scan-mode={m.id}
             onClick={() => {
               setMode(m.id);
+              // Switching modes aborts any in-flight ID front/back pairing:
+              // a stale back must never attach to the next ID front.
+              setBackIdRaw(null);
+              idRetakeBackRef.current = false;
               // Pas Foto always wants the front camera; leaving it wants the
               // rear camera back (ribbon switches previously kept stale facing).
               const wantUser = m.id === 'pas_foto';
@@ -2536,21 +2907,27 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
             {/* Digital Zoom Bar */}
             {cameraActive && (
-              <div className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-mono">
+              <div className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] font-mono lg:justify-center lg:gap-3">
                 <span className="inline-flex items-center gap-1 text-[#d6d6d5] bg-[#000000]/70 rounded-full px-2.5 py-1.5">
                   <ZoomIn className="w-3.5 h-3.5" />
-                  Zoom
+                  {language === 'id' ? 'Perbesar' : 'Zoom'}
                 </span>
-                <div className="flex items-center gap-1">
+                <div
+                  className="flex items-center gap-1"
+                  role="radiogroup"
+                  aria-label={language === 'id' ? 'Tingkat perbesaran' : 'Zoom level'}
+                >
                   {[1, 1.5, 2, 3].map((z) => (
                     <button
                       key={z}
                       type="button"
+                      role="radio"
+                      aria-checked={Math.abs(zoomLevel - z) < 0.2}
                       onClick={() => applyZoom(z)}
                       className={`min-h-[36px] px-3.5 py-1.5 rounded-full text-xs tabular-nums ${
                         Math.abs(zoomLevel - z) < 0.2
                           ? 'bg-[#ededed] text-[#040404]'
-                          : 'border border-[#1d1d1d] text-[#d6d6d5]'
+                          : 'border border-[#1d1d1d] bg-[#000000]/60 text-[#d6d6d5]'
                       }`}
                     >
                       {z}x
@@ -2561,9 +2938,15 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             )}
 
             {/* Single-Page vs Multi-Page Mode Switcher + Batch Grid Trigger */}
-            <div className="flex items-center justify-center gap-2 px-3">
+            <div
+              className="flex items-center justify-center gap-2 px-3"
+              role="radiogroup"
+              aria-label={language === 'id' ? 'Jumlah halaman' : 'Page count'}
+            >
               <button
                 type="button"
+                role="radio"
+                aria-checked={pageMode === 'single'}
                 onClick={() => {
                   setPageMode('single');
                   persistHud({ scanPageMode: 'single' });
@@ -2578,6 +2961,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
               </button>
               <button
                 type="button"
+                role="radio"
+                aria-checked={pageMode === 'multi'}
                 onClick={() => {
                   setPageMode('multi');
                   persistHud({ scanPageMode: 'multi' });
@@ -2613,7 +2998,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <button
                   type="button"
                   onClick={undoRemovePage}
-                  className="inline-flex items-center gap-1 text-[#a3cfff] font-medium"
+                  className="min-h-[36px] px-3 inline-flex items-center gap-1 text-[#a3cfff] font-medium"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   {language === 'id' ? 'Urungkan' : 'Undo'}
@@ -2668,7 +3053,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             )}
 
             {/* Tactile Shutter Bar — Gallery | Shutter | Flip, like a stock camera */}
-            <div className="w-full flex items-center justify-between px-4 pt-2 pb-2">
+            <div className="sticky bottom-0 w-full flex items-center justify-between px-4 pt-2 pb-2 bg-gradient-to-t from-black/85 via-black/60 to-transparent lg:justify-center lg:gap-10">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -2726,6 +3111,8 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             <div className="flex items-center gap-2">
               <input
                 value={title}
+                maxLength={120}
+                aria-label={language === 'id' ? 'Judul dokumen' : 'Document title'}
                 onChange={(e) => {
                   titleTouchedRef.current = true;
                   setTitle(e.target.value);
@@ -2753,9 +3140,16 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <button
                   type="button"
                   disabled={activeIdx === 0}
-                  onClick={() => setActiveIdx((i) => (i !== null && i > 0 ? i - 1 : i))}
-                  className="p-1 text-[#d6d6d5] disabled:opacity-30"
-                  aria-label="Previous Page"
+                  onClick={() => {
+                    // Changing page abandons crop editing: its snapshot is
+                    // bound to the previous page and must never apply here.
+                    setEditingCorners(false);
+                    setDraggingCorner(null);
+                    cornersSnapshotRef.current = null;
+                    setActiveIdx((i) => (i !== null && i > 0 ? i - 1 : i));
+                  }}
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center text-[#d6d6d5] disabled:opacity-30"
+                  aria-label={language === 'id' ? 'Halaman sebelumnya' : 'Previous page'}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -2765,9 +3159,14 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <button
                   type="button"
                   disabled={activeIdx >= queue.length - 1}
-                  onClick={() => setActiveIdx((i) => (i !== null && i < queue.length - 1 ? i + 1 : i))}
-                  className="p-1 text-[#d6d6d5] disabled:opacity-30"
-                  aria-label="Next Page"
+                  onClick={() => {
+                    setEditingCorners(false);
+                    setDraggingCorner(null);
+                    cornersSnapshotRef.current = null;
+                    setActiveIdx((i) => (i !== null && i < queue.length - 1 ? i + 1 : i));
+                  }}
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center text-[#d6d6d5] disabled:opacity-30"
+                  aria-label={language === 'id' ? 'Halaman berikutnya' : 'Next page'}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -3197,32 +3596,64 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     {backIdRaw && (
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={async () => {
                           const front = activePage.rawUrl;
                           const back = backIdRaw;
-                          setBackIdRaw(front);
+                          const targetIdx = activeIdx;
+                          const targetId = activePage.id;
+                          const pageFilter = activePage.filter;
+                          const effQ: ScanQuality =
+                            isLowMemoryDevice && queue.length >= 12 ? 'eco' : sessionQuality;
                           setBusy(true);
                           try {
-                            // Same processing as capture/refresh paths (the old
-                            // swap fed raw URLs straight into the sheet).
-                            const newFront = await processIdSide(back, defaultFilter);
-                            const newBack = await processIdSide(front, defaultFilter);
+                            // Same processing as capture/refresh paths, with
+                            // the PAGE's filter (not the session default).
+                            // Geometry/dims are reset below: the new front is
+                            // the former back, so the old front's corners and
+                            // dimensions must not carry over to it.
+                            const newFront = await processIdSide(back, pageFilter, { quality: effQ });
+                            const newBack = await processIdSide(front, pageFilter, { quality: effQ });
                             let swapped = await buildIdCardSheet(newFront, newBack, defaultPaperSize);
-                            if (idPrivacyWatermark) {
+                            if (idWatermarkRef.current) {
                               swapped = await applyWatermarkOverlay(swapped, 'FOR VERIFICATION ONLY', 0.22, true);
                             }
+                            const newDims = await probeImageSize(back);
+                            let applied = false;
                             setQueue((prev) =>
-                              prev.map((q, idx) =>
-                                idx === activeIdx
-                                  ? { ...q, rawUrl: back, processedUrl: swapped, bytes: estimateDataUrlBytes(swapped) }
-                                  : q
-                              )
+                              prev.map((q, idx) => {
+                                if (idx !== targetIdx || q.id !== targetId) return q;
+                                applied = true;
+                                return {
+                                  ...q,
+                                  rawUrl: back,
+                                  rawWidth: newDims.width,
+                                  rawHeight: newDims.height,
+                                  processedUrl: swapped,
+                                  bytes: estimateDataUrlBytes(swapped),
+                                  corners: DEFAULT_CORNERS.map((c) => ({ ...c })) as [CornerPoint, CornerPoint, CornerPoint, CornerPoint],
+                                  warped: false,
+                                  aspectSnap: 'free' as AspectSnapPreset,
+                                  rotation: 0,
+                                  fineAngle: 0,
+                                };
+                              })
+                            );
+                            // Only flip the stored back AFTER the sheet was
+                            // built and applied, so a failure mid-swap cannot
+                            // desync backIdRaw from the queue item.
+                            if (applied) setBackIdRaw(front);
+                          } catch {
+                            onToast(
+                              language === 'id'
+                                ? 'Gagal menukar sisi kartu ID.'
+                                : 'Could not swap ID sides.'
                             );
                           } finally {
                             setBusy(false);
                           }
                         }}
-                        className="px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium text-[#a3cfff]"
+                        className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium text-[#a3cfff] disabled:opacity-40"
                       >
                         {language === 'id' ? 'Tukar Sisi' : 'Swap Front/Back'}
                       </button>
@@ -3241,23 +3672,37 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     {!backIdRaw && (
                       <button
                         type="button"
-                        onClick={() => setActiveIdx(null)}
-                        className="px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium text-[#a3cfff]"
+                        onClick={() => {
+                          setEditingCorners(false);
+                          setDraggingCorner(null);
+                          cornersSnapshotRef.current = null;
+                          setActiveIdx(null);
+                        }}
+                        className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium text-[#a3cfff]"
                       >
                         {language === 'id' ? 'Ambil Belakang (Kamera)' : 'Capture Back (Camera)'}
                       </button>
                     )}
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium"
+                      onClick={() => {
+                        // With a back already captured this is a RETAKE of
+                        // the back, not a new front.
+                        if (backIdRaw) idRetakeBackRef.current = true;
+                        fileInputRef.current?.click();
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-full border border-[#1d1d1d] bg-[#000000] text-xs font-medium"
                     >
                       {language === 'id' ? 'Unggah' : 'Upload'}
                     </button>
                     <button
                       type="button"
-                      onClick={triggerSampleCapture}
-                      className="px-3 py-1.5 rounded-full bg-[#ededed] text-[#040404] text-xs font-medium"
+                      disabled={busy}
+                      onClick={() => {
+                        if (backIdRaw) idRetakeBackRef.current = true;
+                        triggerSampleCapture();
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-full bg-[#ededed] text-[#040404] text-xs font-medium disabled:opacity-40"
                     >
                       {backIdRaw
                         ? language === 'id'
@@ -3369,7 +3814,10 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 <div className="flex gap-2 items-center">
                   <input
                     value={stampCity}
-                    onChange={(e) => setStampCity(e.target.value)}
+                    onChange={(e) => {
+                      stampSyncRef.current.city = e.target.value;
+                      setStampCity(e.target.value);
+                    }}
                     className="flex-1 bg-[#000000] border border-[#1d1d1d] px-3 py-2 text-xs text-[#f9f8f9]"
                   />
                   <button
@@ -3389,11 +3837,18 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                     {language === 'id' ? 'Terapkan' : 'Apply'}
                   </button>
                 </div>
+                <p className="text-[10px] text-[#8b8b89]">
+                  {language === 'id'
+                    ? 'Koordinat GPS ditempel langsung ke gambar hasil pindai.'
+                    : 'GPS coordinates are burned into the scanned image.'}
+                </p>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                   <button
                     type="button"
                     onClick={() => {
-                      setStampFormat((f) => (f === 'locale' ? 'iso' : 'locale'));
+                      const nextFmt = stampSyncRef.current.format === 'locale' ? 'iso' : 'locale';
+                      stampSyncRef.current.format = nextFmt;
+                      setStampFormat(nextFmt);
                       setTimeout(() => refreshActivePage({}), 15);
                     }}
                     className="px-3 py-1 rounded-full border border-[#1d1d1d] text-[#d6d6d5]"
@@ -3406,6 +3861,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                         key={c}
                         type="button"
                         onClick={() => {
+                          stampSyncRef.current.corner = c;
                           setStampCorner(c);
                           setTimeout(() => refreshActivePage({}), 15);
                         }}

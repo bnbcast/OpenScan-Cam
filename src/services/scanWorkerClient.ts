@@ -2,6 +2,7 @@ import {
   analyzeFrameTelemetryFromRgba,
   detectDocumentQuadFromRgba,
   detectTextLineBoxesFromRgba,
+  isUsableQuad,
   processScanPixels,
   segmentPasFotoBackdropRgba,
   warpHomographyRgba,
@@ -146,6 +147,56 @@ function assertBufferSize(
   }
 }
 
+// Structured-result validation: a version-skewed cached worker could reply
+// ok:true with a malformed shape. Buffer jobs already assert exact sizes;
+// these checks give telemetry/quad/text-lines the same fail-to-fallback
+// behaviour instead of propagating garbage to the UI.
+function assertValidTelemetry(res: FrameTelemetry): void {
+  const ok =
+    res &&
+    Number.isFinite(res.meanLuminance) &&
+    Number.isFinite(res.sharpnessScore) &&
+    (res.blurStatus === 'crisp' || res.blurStatus === 'ok' || res.blurStatus === 'blurry') &&
+    typeof res.lowLight === 'boolean' &&
+    Number.isFinite(res.glareRatio) &&
+    Number.isFinite(res.quadConfidence) &&
+    res.quadConfidence >= 0 &&
+    res.quadConfidence <= 1 &&
+    Array.isArray(res.detectedQuad) &&
+    isUsableQuad(res.detectedQuad as [KernelCornerPoint, KernelCornerPoint, KernelCornerPoint, KernelCornerPoint]);
+  if (!ok) throw new Error('Malformed telemetry result from worker');
+}
+
+function assertValidQuadResult(res: {
+  corners: [KernelCornerPoint, KernelCornerPoint, KernelCornerPoint, KernelCornerPoint];
+  confidence: number;
+}): void {
+  if (
+    !res ||
+    !Array.isArray(res.corners) ||
+    !isUsableQuad(res.corners) ||
+    !Number.isFinite(res.confidence) ||
+    res.confidence < 0 ||
+    res.confidence > 1
+  ) {
+    throw new Error('Malformed quad result from worker');
+  }
+}
+
+function assertValidTextLines(res: TextLineBox[]): void {
+  const ok =
+    Array.isArray(res) &&
+    res.every(
+      (b) =>
+        b &&
+        Number.isFinite(b.x) &&
+        Number.isFinite(b.y) &&
+        Number.isFinite(b.w) &&
+        Number.isFinite(b.h)
+    );
+  if (!ok) throw new Error('Malformed text-lines result from worker');
+}
+
 export async function runTelemetryWorker(
   rgba: Uint8ClampedArray,
   width: number,
@@ -154,11 +205,13 @@ export async function runTelemetryWorker(
   try {
     if (!getWorker()) throw new Error('No worker'); // probe before the expensive copy
     const copy = new Uint8ClampedArray(rgba);
-    return await dispatchWorker<FrameTelemetry>(
+    const res = await dispatchWorker<FrameTelemetry>(
       { type: 'analyzeTelemetry', buffer: copy.buffer, width, height },
       [copy.buffer],
       2500,
     );
+    assertValidTelemetry(res);
+    return res;
   } catch {
     return analyzeFrameTelemetryFromRgba(rgba, width, height);
   }
@@ -172,11 +225,16 @@ export async function runDetectQuadWorker(
   try {
     if (!getWorker()) throw new Error('No worker'); // probe before the expensive copy
     const copy = new Uint8ClampedArray(rgba);
-    return await dispatchWorker(
+    const res = await dispatchWorker<{
+      corners: [KernelCornerPoint, KernelCornerPoint, KernelCornerPoint, KernelCornerPoint];
+      confidence: number;
+    }>(
       { type: 'detectQuad', buffer: copy.buffer, width, height },
       [copy.buffer],
       4000,
     );
+    assertValidQuadResult(res);
+    return res;
   } catch {
     return detectDocumentQuadFromRgba(rgba, width, height);
   }
@@ -260,11 +318,13 @@ export async function runDetectTextLinesWorker(
   try {
     if (!getWorker()) throw new Error('No worker'); // probe before the expensive copy
     const copy = new Uint8ClampedArray(rgba);
-    return await dispatchWorker<TextLineBox[]>(
+    const res = await dispatchWorker<TextLineBox[]>(
       { type: 'detectTextLines', buffer: copy.buffer, width, height },
       [copy.buffer],
       4000,
     );
+    assertValidTextLines(res);
+    return res;
   } catch {
     return detectTextLineBoxesFromRgba(rgba, width, height);
   }

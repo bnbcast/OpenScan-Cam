@@ -91,20 +91,21 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   ];
 
   const filteredByCategory = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    // Tokenized AND (same semantics as GlobalSearch): every word must match
+    // some field, so multi-word queries work across label/description.
+    const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return categories.map((cat) => ({
       cat,
-      items: TOOL_CATALOG.filter(
-        (t) =>
-          t.category === cat &&
-          (!q ||
-            t.label.en.toLowerCase().includes(q) ||
-            t.label.id.toLowerCase().includes(q) ||
-            t.desc.en.toLowerCase().includes(q) ||
-            t.desc.id.toLowerCase().includes(q))
-      ),
+      items: TOOL_CATALOG.filter((t) => {
+        if (t.category !== cat) return false;
+        if (!tokens.length) return true;
+        const haystacks = [t.label.en, t.label.id, t.desc.en, t.desc.id];
+        return tokens.every((tok) => haystacks.some((h) => h.toLowerCase().includes(tok)));
+      }),
     }));
   }, [search]);
+
+  const totalFiltered = filteredByCategory.reduce((n, c) => n + c.items.length, 0);
 
   return (
     <div className="space-y-6">
@@ -113,10 +114,26 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label={UI_TEXT.tools.searchTools[language]}
           placeholder={UI_TEXT.tools.searchTools[language]}
           className="w-full min-h-[44px] bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] pl-10 pr-4 text-sm text-[#040404] dark:text-[#f9f8f9] placeholder:text-zinc-400 dark:placeholder:text-[#d6d6d5]/70 focus:outline-none focus:border-[#040404] dark:focus:border-[#a3cfff]"
         />
       </div>
+
+      {totalFiltered === 0 && (
+        <div className="bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-8 text-center space-y-3">
+          <p className="text-sm text-zinc-500 dark:text-[#d6d6d5]">
+            {language === 'id' ? 'Tidak ada alat yang cocok.' : 'No tools match your search.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setSearch('')}
+            className="min-h-[44px] px-5 rounded-full border border-zinc-300 dark:border-[#2d2d2d] bg-white dark:bg-[#000000] text-[#040404] dark:text-[#f9f8f9] text-xs font-medium"
+          >
+            {language === 'id' ? 'Hapus pencarian' : 'Clear search'}
+          </button>
+        </div>
+      )}
 
       {filteredByCategory.map(({ cat, items }) => {
         if (items.length === 0) return null;

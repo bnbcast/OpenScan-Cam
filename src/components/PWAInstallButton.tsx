@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Download, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import type { Language } from '../types/app';
@@ -9,14 +10,36 @@ export const PWAInstallButton: React.FC<{ language: Language; compact?: boolean 
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
+  const [installing, setInstalling] = useState(false);
 
-  if (isInstalled) return null;
+  useEffect(() => {
+    if (!showGuide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowGuide(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showGuide]);
+
+  // Inside the Capacitor APK there is no browser install flow (and no
+  // beforeinstallprompt): the button would only open a guide to a browser
+  // menu that doesn't exist in the WebView. Hide it entirely.
+  if (isInstalled || Capacitor.isNativePlatform()) return null;
 
   if (isInstallable) {
     return (
       <button
         type="button"
-        onClick={install}
+        disabled={installing}
+        onClick={async () => {
+          if (installing) return;
+          setInstalling(true);
+          try {
+            await install();
+          } finally {
+            setInstalling(false);
+          }
+        }}
         className={`inline-flex items-center justify-center gap-2 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] font-medium hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 min-h-[44px] ${
           compact ? 'px-4 py-2 text-xs' : 'px-5 py-2.5 text-sm'
         }`}
@@ -41,7 +64,15 @@ export const PWAInstallButton: React.FC<{ language: Language; compact?: boolean 
       </button>
 
       {showGuide && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={language === 'id' ? 'Pasang OpenScan' : 'Install OpenScan'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowGuide(false);
+          }}
+        >
           <div className="w-full max-w-sm bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] p-6">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-medium text-[#040404] dark:text-[#f9f8f9]">
@@ -50,8 +81,8 @@ export const PWAInstallButton: React.FC<{ language: Language; compact?: boolean 
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
-                aria-label="Close"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-500 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#161616]"
+                aria-label={language === 'id' ? 'Tutup' : 'Close'}
               >
                 <X className="w-5 h-5" />
               </button>

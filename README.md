@@ -35,15 +35,19 @@ telemetry — fonts are self-hosted and precached by the service worker.
 
 ## Run locally
 
-Prerequisites: Node.js 22+, npm.
+Prerequisites: Node.js 22+ (`engines` enforces this), npm. Python 3 with
+OpenCV/NumPy/Pillow is only needed to regenerate the test corpus (below).
 
 ```bash
-npm ci          # or: npm install
+git clone https://github.com/bnbcast/OpenScan-Cam.git
+cd OpenScan-Cam
+npm ci          # canonical lockfile; do not use bun here
 npm run dev     # http://localhost:3000
 ```
 
 Camera access requires a secure context: use `localhost`, an HTTPS
-deployment, or `adb reverse tcp:3000 tcp:3000` with a USB-connected phone.
+deployment, or `adb reverse tcp:3000 tcp:3000` with a USB-connected phone
+(requires platform-tools and USB debugging enabled in Developer Options).
 Opening the dev server via a plain LAN IP will load the app but Chrome will
 block the camera — Gallery import still works.
 
@@ -54,9 +58,14 @@ No environment variables are needed (the app is fully offline;
 
 ```bash
 npm run lint    # tsc --noEmit
-npm test        # node:test kernel suite (tests/scanKernels.test.ts)
+npm test        # node:test suites: kernels + math guard + exporters
 npm run build   # production PWA build -> dist/
+npm run preview # serve dist/ locally (production-build smoke test)
 ```
+
+Physical-device camera testing follows
+[`docs/real-device-testing.md`](docs/real-device-testing.md) — run it
+against both the PWA and the APK before tagging a release.
 
 ### 120-page document corpus
 
@@ -66,6 +75,7 @@ shadow/glare/low-light/blur) with ground-truth corners and clean references
 into `test-corpus/` (binaries are git-ignored). Score the kernels with:
 
 ```bash
+pip install opencv-python numpy pillow   # one-time (Windows fonts arial.ttf required)
 python scripts/gen_test_corpus.py
 npm run eval:corpus -- baseline   # writes test-corpus/results-baseline.json
 ```
@@ -73,6 +83,13 @@ npm run eval:corpus -- baseline   # writes test-corpus/results-baseline.json
 Metrics per page: quad corner error/IoU, confidence gate, and tolerant ink
 F1 / PSNR of detected- and GT-corner warps vs the clean reference, plus
 filter-stack comparisons.
+
+Corpus limits (read before citing the numbers): the fixtures are
+synthetic, centred, planar documents with smooth synthetic lighting, and
+the kernels were tuned against this same corpus (no held-out split), so
+the metrics measure regression on these fixtures — they do not validate
+real-world accuracy on off-centre, curled, occluded, or cluttered photos.
+A held-out/real-photo set is the known next step.
 
 ## Android APK (Capacitor)
 
@@ -86,25 +103,52 @@ capture request uses `audio: false`).
 npm ci
 npm run build:cap
 npx cap sync android
-# then open android/ in Android Studio, or build from CLI:
-cd android && ./gradlew assembleRelease   # unsigned locally; CI injects signing (below)
+# then open android/ in Android Studio and press Run, or build from CLI:
+cd android && ./gradlew assembleRelease        # macOS/Linux
+cd android && .\gradlew.bat assembleRelease    # Windows PowerShell/cmd
 ```
 
-One-time toolchain prerequisites: Node 22, JDK 21 (Android Studio bundles
-one), Android SDK platform 36 + build-tools 36. Signing: configure a release
-keystore (never commit it — `*.jks`/`keystore.properties` are git-ignored);
-CI (`.github/workflows/android-release.yml`, triggered by `v*.*.*` tags)
-signs via AGP injected-signing properties when **all four** secrets are set:
+Toolchain: Node 22, JDK 21 (Android Studio bundles one — set Studio's
+Gradle JDK to 21), Android SDK platform 36 + build-tools 35 and 36.
+
+Local notes:
+
+- A bare local `assembleRelease` is **unsigned and will not install**.
+  For a sideloadable local test build use `./gradlew assembleDebug`
+  (debug-signed), or pass your keystore via AGP injected signing:
+  `./gradlew assembleRelease -Pandroid.injected.signing.store.file=<path> -Pandroid.injected.signing.store.password=<pw> -Pandroid.injected.signing.key.alias=<alias> -Pandroid.injected.signing.key.password=<pw>`.
+  (Nothing reads `keystore.properties` — that hint from older docs was wrong.)
+- CLI builds need `JAVA_HOME` pointing at JDK 21 and either
+  `ANDROID_HOME` or `android/local.properties` with `sdk.dir=...`
+  (Android Studio creates the latter; accept licenses via SDK Manager).
+- Minimum supported version: Android 7.0 (API 24). The app declares no
+  `INTERNET` permission and `allowBackup="false"` — the vault never leaves
+  the device through backup either.
+
+Signing in CI (`.github/workflows/android-release.yml`, triggered by
+`v*.*.*` tags): when **all four** secrets are set —
 `ANDROID_KEYSTORE_BASE64` (single-line base64 of the keystore),
 `ANDROID_KEYSTORE_PASSWORD` (store password), `ANDROID_KEY_ALIAS` (key
-alias), and `ANDROID_KEY_PASSWORD` (key password). If any is missing, CI
-falls back to a per-run **ephemeral** keystore so the APK is installable,
-but such APKs cannot be updated in place — configure the secrets for
-stable signing before distributing updates.
-Before a Play Store release, change `appId` in `capacitor.config.ts` to a
-reverse-domain you control (it is immutable after first publish), and
-complete Play's Data Safety / camera prominent-disclosure requirements:
-images are processed only on-device and never transmitted.
+alias), and `ANDROID_KEY_PASSWORD` (key password) — the release is signed
+with that stable key. Partial secret configuration **fails the release**
+instead of silently downgrading. With no secrets at all, CI falls back to a
+per-run **ephemeral** keystore so the APK is installable, but such APKs
+cannot be updated in place. Each release publishes the APK SHA-256 and the
+signing-certificate fingerprint in its notes, plus an `.aab` artifact for
+Play upload.
+
+Versioning contract: bump `package.json` (and lockfile), the Gradle
+fallback in `android/app/build.gradle`, and the workflow dispatch fallback
+**in the same commit** as the tag — the tag drives the shipped
+`versionName`, `github.run_number` drives `versionCode`.
+
+Before a Play Store release, change `appId` **in all places**
+(`capacitor.config.ts`, `android/app/build.gradle` `namespace` +
+`applicationId`, the Java package directory + `package` statement,
+`strings.xml`) to a reverse-domain you control — it is immutable after
+first publish — and complete Play's Data Safety / camera
+prominent-disclosure requirements: images are processed only on-device
+and never transmitted.
 
 ## Architecture
 

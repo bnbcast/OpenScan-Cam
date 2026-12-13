@@ -186,7 +186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </h1>
 
               <p className="text-base leading-[1.65] text-[#e5e5e4] max-w-[54ch]">
-                Capture single or multi-page PDFs, warp 4 corners, crop IDs, add searchable notes, and annotate paperwork right inside your local vault. Engineered for 2 GB RAM Android devices with zero cloud lock-in.
+                Capture single or multi-page PDFs, warp 4 corners, crop IDs, add searchable text notes, and annotate paperwork right inside your local vault. Engineered for 2 GB RAM Android devices with zero cloud lock-in.
               </p>
 
               <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -613,7 +613,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 IndexedDB vault, bilingual UI, and safe Trash restore
               </h3>
               <p className="text-base leading-[1.65] text-[#e5e5e4]">
-                Organize documents in folders, gate the app with a PIN lock, and search your documents by title and notes. Deleted files rest safely in the Recycle Bin until you restore or empty them.
+                Organize documents in folders, gate the app with a PIN lock, and search your documents by title and the text you add to them. Deleted files rest safely in the Recycle Bin until you restore or empty them.
               </p>
               <div className="pt-2">
                 <button
@@ -676,7 +676,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     },
                     {
                       title: featVaultLang === 'ID' ? 'Kwitansi_Koperasi_2026' : 'Invoice_Archive_2026',
-                      meta: 'OCR Indexed · 1 pg · 96 KB',
+                      meta: 'Text Indexed · 1 pg · 96 KB',
                       locked: false,
                     },
                   ].map((row) => (
@@ -784,7 +784,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           {/* Core Commitment */}
           <div className="border border-[#1d1d1d] bg-[#0b0b0b] p-8 lg:p-12 space-y-8">
             <p className="text-2xl lg:text-[32px] font-medium leading-[1.25] tracking-[-0.015em] text-[#f9f8f9] max-w-4xl">
-              Every perspective warp, adaptive Sauvola ink threshold, PDF merge, and OCR text index executes directly inside your device memory—with zero telemetry, zero watermarks, and zero mandatory accounts.
+              Every perspective warp, adaptive Sauvola ink threshold, PDF merge, and on-device text indexing executes directly inside your device memory—with zero telemetry, zero watermarks, and zero mandatory accounts.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 border-t border-[#1d1d1d] pt-6">
               <div>
@@ -792,8 +792,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <p className="text-xs text-[#d6d6d5] mt-1">Local browser &amp; WebView</p>
               </div>
               <div>
-                <p className="text-xl font-mono font-medium text-[#f9f8f9] tabular-nums">960 px</p>
-                <p className="text-xs text-[#d6d6d5] mt-1">Eco canvas memory cap</p>
+                <p className="text-xl font-mono font-medium text-[#f9f8f9] tabular-nums">1280 px</p>
+                <p className="text-xs text-[#d6d6d5] mt-1">Eco longest-edge cap</p>
               </div>
               <div>
                 <p className="text-xl font-mono font-medium text-[#f9f8f9] tabular-nums">7,600 px</p>
@@ -1125,12 +1125,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="space-y-1">
               <p>© 2026 OpenScan Contributors. MIT Open Source License.</p>
               <p className="text-[#d6d6d5]/80">
-                Note: All document processing, OCR indexing, and storage run strictly offline on your device.
+                Note: All document processing, text indexing, and storage run strictly offline on your device.
               </p>
             </div>
             <div className="flex items-center gap-6 shrink-0">
               <a
-                href="https://github.com"
+                href="https://github.com/bnbcast/OpenScan-Cam"
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-[#f9f8f9] transition-colors"
@@ -1138,12 +1138,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 GitHub
               </a>
               <a
-                href="https://f-droid.org"
+                href="https://github.com/bnbcast/OpenScan-Cam/releases"
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-[#f9f8f9] transition-colors"
               >
-                F-Droid
+                Releases
               </a>
               <button
                 type="button"

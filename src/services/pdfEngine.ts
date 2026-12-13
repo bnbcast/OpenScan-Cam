@@ -1,4 +1,5 @@
 import { PDFDocument, PageSizes, StandardFonts, rgb } from '@cantoo/pdf-lib';
+import { Capacitor } from '@capacitor/core';
 import type { DocumentItem, PaperSize } from '../types/app';
 import { loadImageElement } from './imageEngine';
 
@@ -63,6 +64,9 @@ export async function createPdfFromImages(
   jpegQuality = 0.88,
   title = 'OpenScan Document'
 ): Promise<{ pdfBytes: Uint8Array; pdfBase64: string }> {
+  if (!imageDataUrls || imageDataUrls.length === 0) {
+    throw new Error('createPdfFromImages: no images');
+  }
   const pdfDoc = await PDFDocument.create();
   pdfDoc.setTitle(title);
   pdfDoc.setProducer('OpenScan (@cantoo/pdf-lib)');
@@ -102,10 +106,15 @@ export async function mergeDocumentsToPdf(
     if (doc.pdfBase64) {
       try {
         const srcPdf = await PDFDocument.load(base64ToUint8(doc.pdfBase64));
-        const copied = await merged.copyPages(srcPdf, srcPdf.getPageIndices());
-        copied.forEach((p) => merged.addPage(p));
-        doc.pages.forEach((p) => pageImages.push(p.imageDataUrl));
-        continue;
+        // copyPages copies ALL stored-PDF pages, but pageImages below tracks
+        // doc.pages only. If counts diverge (imported PDFs keep one synthetic
+        // preview page), the merged doc would desync — fall back to images.
+        if (srcPdf.getPageCount() === doc.pages.length) {
+          const copied = await merged.copyPages(srcPdf, srcPdf.getPageIndices());
+          copied.forEach((p) => merged.addPage(p));
+          doc.pages.forEach((p) => pageImages.push(p.imageDataUrl));
+          continue;
+        }
       } catch {
         // Fallback to page images below
       }
@@ -176,29 +185,65 @@ export async function addProtectedCoverMetadata(
   return { pdfBytes, pdfBase64: uint8ToBase64(pdfBytes) };
 }
 
-export function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): boolean {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  let ok = false;
+  try {
+    if (!Capacitor.isNativePlatform()) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      ok = true;
+    } else {
+      // `<a download>` is commonly ignored in Capacitor WebViews (silent
+      // no-op). Opening the blob URL gives the user a visible save/share
+      // surface; report success only when a window actually opened.
+      const w = window.open(url, '_blank');
+      if (w) {
+        ok = true;
+      }
+      // Popup blocked: report failure honestly instead of a silent no-op
+      // download that never reaches the user (callers toast the error).
+    }
+  } catch {
+    ok = false;
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+  return ok;
 }
 
-function escapeRtf(text: string): string {
-  return text
-    .replace(/\\/g, '\\\\')
-    .replace(/\{/g, '\\{')
-    .replace(/\}/g, '\\}')
-    .replace(/[^\x00-\x7f]/g, (ch) => {
-      const code = ch.charCodeAt(0);
-      return code > 32767 ? `\\u${code - 65536}?` : `\\u${code}?`;
-    });
+function rtfUnicodeUnit(code: number): string {
+  return code > 32767 ? `\\u${code - 65536}?` : `\\u${code}?`;
 }
 
-function escapeHtml(text: string): string {
+export function escapeRtf(text: string): string {
+  let out = '';
+  // Iterate by code point so astral characters emit a proper UTF-16
+  // surrogate pair of \u escapes instead of one mangled unit.
+  for (const ch of text) {
+    if (ch === '\\') out += '\\\\';
+    else if (ch === '{') out += '\\{';
+    else if (ch === '}') out += '\\}';
+    else if (ch.codePointAt(0)! > 0x7f) {
+      const cp = ch.codePointAt(0)!;
+      if (cp > 0xffff) {
+        const v = cp - 0x10000;
+        out += rtfUnicodeUnit(0xd800 + (v >> 10)) + rtfUnicodeUnit(0xdc00 + (v & 0x3ff));
+      } else {
+        out += rtfUnicodeUnit(cp);
+      }
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -229,7 +274,9 @@ export function exportAsExcelCsv(doc: DocumentItem): void {
         r
           .map((cell) => {
             // Neutralise spreadsheet formula injection from OCR/user text.
-            const safe = /^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell;
+            // Check after leading whitespace too: importers strip/skip it
+            // before formula parsing (" =cmd…" must not slip through).
+            const safe = /^\s*[=+\-@|%]/.test(cell) ? `'${cell}` : cell;
             return `"${safe.replace(/"/g, '""')}"`;
           })
           .join(','),
@@ -244,7 +291,7 @@ export function exportAsPptHtmlSlides(doc: DocumentItem): void {
       (p, idx) => `
       <section style="min-height:92vh;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:32px;border-bottom:2px solid #e2e8f0;page-break-after:always;">
         <h2 style="font-family:sans-serif;color:#0f172a;margin:0 0 16px;">${escapeHtml(doc.title)} — Slide ${idx + 1}</h2>
-        <img src="${p.imageDataUrl}" alt="" style="max-width:90%;max-height:72vh;border:1px solid #cbd5e1;border-radius:8px;" />
+        <img src="${escapeHtml(p.imageDataUrl)}" alt="" style="max-width:90%;max-height:72vh;border:1px solid #cbd5e1;border-radius:8px;" />
         <p style="font-family:sans-serif;color:#475569;max-width:720px;margin-top:16px;">${escapeHtml(p.ocrText || '')}</p>
       </section>`
     )

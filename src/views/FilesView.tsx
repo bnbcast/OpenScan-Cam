@@ -219,7 +219,10 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <img
                 src={doc.thumbDataUrl}
                 alt={doc.title}
-                className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0"
+                aria-hidden={doc.isLocked || undefined}
+                className={`h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0 ${
+                  doc.isLocked ? 'blur-[5px] saturate-[0.4]' : ''
+                }`}
               />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center gap-1.5">
@@ -235,7 +238,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
               type="button"
               onClick={() => onToggleStar(doc)}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full"
-              aria-label="Star"
+              aria-label={`${language === 'id' ? 'Bintang' : 'Star'}: ${doc.starred ? 'on' : 'off'}`}
+              aria-pressed={doc.starred}
             >
               <Star
                 className={`w-4 h-4 ${
@@ -249,7 +253,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               type="button"
               onClick={() => onDeleteDocument(doc.id)}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-400 dark:text-[#d6d6d5] hover:text-red-600 dark:hover:text-red-400"
-              aria-label="Move to Trash"
+              aria-label={language === 'id' ? 'Pindahkan ke Sampah' : 'Move to Trash'}
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -273,7 +277,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <img
               src={doc.thumbDataUrl}
               alt={doc.title}
-              className="h-32 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d]"
+              className={`h-32 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d] ${doc.isLocked ? 'blur-[6px] saturate-[0.4]' : ''}`}
             />
             <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
               {doc.title}
@@ -333,7 +337,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
             type="button"
             onClick={() => setViewLayout((v) => (v === 'list' ? 'grid' : 'list'))}
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-white dark:bg-[#0b0b0b] border border-zinc-200 dark:border-[#1d1d1d] text-[#040404] dark:text-[#f9f8f9]"
-            aria-label="Toggle Grid or List"
+            aria-label={language === 'id' ? 'Ganti tampilan grid/list' : 'Toggle grid or list'}
+            aria-pressed={viewLayout === 'grid'}
           >
             {viewLayout === 'list' ? <LayoutGrid className="w-4 h-4" /> : <List className="w-4 h-4" />}
           </button>
@@ -346,19 +351,27 @@ export const FilesView: React.FC<FilesViewProps> = ({
           <input
             value={newFolderName}
             onChange={(e) => setNewFolderName(e.target.value)}
+            onKeyDown={async (e) => {
+              if (e.key !== 'Enter' || !newFolderName.trim()) return;
+              await onCreateFolder(newFolderName.trim());
+              setNewFolderName('');
+              setCreatingFolder(false);
+            }}
             placeholder={language === 'id' ? 'Nama folder baru...' : 'New folder name...'}
-            className="flex-1 border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2 text-sm text-[#040404] dark:text-[#f9f8f9] focus:outline-none focus:border-[#040404] dark:focus:border-[#a3cfff]"
+            aria-label={language === 'id' ? 'Nama folder baru' : 'New folder name'}
+            className="flex-1 min-h-[44px] border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] px-3 py-2 text-sm text-[#040404] dark:text-[#f9f8f9] focus:outline-none focus:border-[#040404] dark:focus:border-[#a3cfff]"
             autoFocus
           />
           <button
             type="button"
+            disabled={!newFolderName.trim()}
             onClick={async () => {
               if (!newFolderName.trim()) return;
               await onCreateFolder(newFolderName.trim());
               setNewFolderName('');
               setCreatingFolder(false);
             }}
-            className="min-h-[40px] px-5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium"
+            className="min-h-[44px] px-5 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] text-xs font-medium disabled:opacity-40"
           >
             {language === 'id' ? 'Buat' : 'Create'}
           </button>
@@ -387,7 +400,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 <img
                   src={doc.thumbDataUrl}
                   alt={doc.title}
-                  className="h-20 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d]"
+                  className={`h-20 w-full object-contain bg-white border border-zinc-100 dark:border-[#1d1d1d] ${doc.isLocked ? 'blur-[6px] saturate-[0.4]' : ''}`}
                 />
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-xs font-medium text-[#040404] dark:text-[#f9f8f9] truncate">
@@ -456,7 +469,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   type="button"
                   onClick={() => onDeleteFolder(activeFolderId)}
                   className="min-h-[36px] px-3 rounded-full border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
-                  aria-label="Delete Folder"
+                  aria-label={language === 'id' ? 'Hapus folder' : 'Delete folder'}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{language === 'id' ? 'Hapus Folder' : 'Delete Folder'}</span>
@@ -482,7 +495,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setKindFilter(t.id)}
-                  className={`min-h-[32px] px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
+                  className={`min-h-[36px] px-3 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
                     kindFilter === t.id
                       ? t.id === 'trash'
                         ? 'bg-red-600 text-white'
@@ -503,7 +516,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <button
                 type="button"
                 onClick={onEmptyTrash}
-                className="min-h-[32px] px-3.5 rounded-full border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-medium"
+                className="min-h-[36px] px-3.5 rounded-full border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-medium"
               >
                 {language === 'id' ? 'Kosongkan Sampah' : 'Empty Trash'}
               </button>
@@ -524,7 +537,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setDateRange(dateRange === 'older' ? 'all' : 'older')}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium font-mono tabular-nums ${
+                    className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-medium font-mono tabular-nums inline-flex items-center ${
                       dateRange === 'older'
                         ? 'bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404]'
                         : 'border border-zinc-200 dark:border-[#1d1d1d] text-zinc-600 dark:text-[#d6d6d5]'
@@ -536,7 +549,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setDateRange('all')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium font-mono tabular-nums ${
+                  className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-medium font-mono tabular-nums inline-flex items-center ${
                     dateRange === 'all'
                       ? 'bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404]'
                       : 'text-[#0369a1] dark:text-[#a3cfff] hover:underline'
@@ -618,7 +631,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <img
                 src={doc.thumbDataUrl}
                 alt={doc.title}
-                className="h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0 opacity-75"
+                className={`h-12 w-10 object-contain bg-white border border-zinc-200 dark:border-[#1d1d1d] shrink-0 opacity-75 ${doc.isLocked ? 'blur-[5px] saturate-[0.4]' : ''}`}
               />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-[#040404] dark:text-[#f9f8f9] truncate">{doc.title}</p>
@@ -629,7 +642,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <button
                 type="button"
                 onClick={() => onRestoreDocument(doc.id)}
-                className="min-h-[38px] px-4 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-[#0369a1] dark:text-[#a3cfff] text-xs font-medium inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-4 rounded-full border border-zinc-200 dark:border-[#1d1d1d] bg-zinc-50 dark:bg-[#000000] text-[#0369a1] dark:text-[#a3cfff] text-xs font-medium inline-flex items-center gap-1.5"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 {language === 'id' ? 'Pulihkan' : 'Restore'}
@@ -638,7 +651,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 type="button"
                 onClick={() => onPermanentDeleteDocument(doc.id)}
                 className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                aria-label="Delete Permanently"
+                aria-label={language === 'id' ? 'Hapus permanen' : 'Delete permanently'}
               >
                 <Trash2 className="w-4 h-4" />
               </button>

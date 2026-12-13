@@ -11,11 +11,23 @@ import {
   Wrench,
 } from 'lucide-react';
 import { AppLockGate } from './components/AppLockGate';
-import { DocumentViewerModal } from './components/DocumentViewerModal';
-import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
-import { ScannerStudioModal } from './components/ScannerStudioModal';
-import { ToolWorkspaceModal } from './components/ToolWorkspaceModal';
+
+// Code-split the heavy modals (they pull in mathjs/jsQR/pdf-lib): first paint
+// no longer parses ~1.9 MB of JS for screens the user may never open. Mount
+// is still gated by the same state + remount keys, so semantics are unchanged.
+const DocumentViewerModal = React.lazy(() =>
+  import('./components/DocumentViewerModal').then((m) => ({ default: m.DocumentViewerModal }))
+);
+const GlobalSearchModal = React.lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
+const ScannerStudioModal = React.lazy(() =>
+  import('./components/ScannerStudioModal').then((m) => ({ default: m.ScannerStudioModal }))
+);
+const ToolWorkspaceModal = React.lazy(() =>
+  import('./components/ToolWorkspaceModal').then((m) => ({ default: m.ToolWorkspaceModal }))
+);
 import {
   DEFAULT_ACCOUNT,
   DEFAULT_SETTINGS,
@@ -23,10 +35,9 @@ import {
   deleteFolder,
   emptyTrashDocuments,
   getMeta,
-  loadDocuments,
+  loadAllDocumentsRaw,
   loadFolders,
   loadSignatures,
-  loadTrashDocuments,
   restoreDocument,
   saveDocument,
   saveFolder,
@@ -51,7 +62,9 @@ import type {
 import { AccountView } from './views/AccountView';
 import { FilesView } from './views/FilesView';
 import { HomeView } from './views/HomeView';
-import { LandingPage } from './views/LandingPage';
+const LandingPage = React.lazy(() =>
+  import('./views/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
 import { ToolsView } from './views/ToolsView';
 
 function isLandingRoute(): boolean {
@@ -85,12 +98,24 @@ export default function App() {
   const [toolDoc, setToolDoc] = useState<DocumentItem | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const lastToastRef = React.useRef<{ text: string; tone: string; at: number }>({ text: '', tone: '', at: 0 });
   const pushToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
-    const id = `t-${Date.now()}-${Math.random()}`;
+    const now = Date.now();
+    const last = lastToastRef.current;
+    // Dedupe: identical text twice in 1.5s, or a second error in 1.2s
+    // (central handler + caller both reporting the same failure).
+    if (last.text === text && last.tone === tone && now - last.at < 1500) return;
+    if (tone === 'error' && last.tone === 'error' && now - last.at < 1200) return;
+    lastToastRef.current = { text, tone, at: now };
+    const id = `t-${now}-${Math.random()}`;
     setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 2800);
+    // Errors get reading time; successes stay brief.
+    setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      },
+      tone === 'error' ? 6000 : 2800
+    );
   }, []);
 
   const navigateLanding = useCallback((nextShow: boolean) => {
@@ -111,19 +136,24 @@ export default function App() {
   }, []);
 
   const reloadVault = useCallback(async () => {
-    const [docs, trashed, flds, sigs] = await Promise.all([
-      loadDocuments(),
-      loadTrashDocuments(),
+    // One documents scan partitioned in memory (was two full getAll clones).
+    const [allDocs, flds, sigs] = await Promise.all([
+      loadAllDocumentsRaw(),
       loadFolders(),
       loadSignatures(),
     ]);
-    setDocuments(docs);
-    setTrashDocuments(trashed);
+    setDocuments(allDocs.filter((d) => !d.deletedAt));
+    setTrashDocuments(
+      allDocs
+        .filter((d) => !!d.deletedAt)
+        .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0))
+    );
     setFolders(flds);
     setSignatures(sigs);
   }, []);
 
   useEffect(() => {
+    let settingsLoaded = false;
     (async () => {
       try {
         const [savedSettings, savedAccount] = await Promise.all([
@@ -145,7 +175,9 @@ export default function App() {
         if (!['single', 'multi'].includes(s.scanPageMode)) s.scanPageMode = 'single';
         if (!['A4', 'F4', 'Letter'].includes(s.defaultPaperSize)) s.defaultPaperSize = 'A4';
         if (!['foss', 'play'].includes(s.buildFlavor)) s.buildFlavor = 'foss';
+        if (![0, 3, 5].includes(s.timerSeconds)) s.timerSeconds = 0;
         if (!Array.isArray(s.widgetShortcuts)) s.widgetShortcuts = [...DEFAULT_SETTINGS.widgetShortcuts];
+        else s.widgetShortcuts = s.widgetShortcuts.filter((id) => typeof id === 'string');
         if (typeof s.appLockEnabled !== 'boolean') s.appLockEnabled = false;
         if (typeof s.appPin !== 'string' || !/^\d{4,6}$/.test(s.appPin)) {
           // Invalid/corrupt PIN would lock the user out forever (the pad caps
@@ -162,17 +194,35 @@ export default function App() {
         if (!Array.isArray(a.feedbackLog)) a.feedbackLog = [];
         if (!Array.isArray(a.completedTaskIds)) a.completedTaskIds = [];
         if (typeof a.saldo !== 'number' || !Number.isFinite(a.saldo)) a.saldo = 0;
+        for (const k of ['displayName', 'email', 'googleEmail', 'microsoftEmail', 'eduEmail'] as const) {
+          if (typeof a[k] !== 'string') a[k] = DEFAULT_ACCOUNT[k];
+        }
+        if (typeof a.googleConnected !== 'boolean') a.googleConnected = DEFAULT_ACCOUNT.googleConnected;
+        if (typeof a.microsoftConnected !== 'boolean') a.microsoftConnected = DEFAULT_ACCOUNT.microsoftConnected;
+        if (typeof a.eduVerified !== 'boolean') a.eduVerified = DEFAULT_ACCOUNT.eduVerified;
         setSettings(s);
         setAccount(a);
         setUnlocked(!s.appLockEnabled);
-        await seedInitialWorkspaceIfEmpty();
+        settingsLoaded = true;
+        // Seeding is isolated: a quota failure here must not prevent loading
+        // the user's existing vault below.
+        try {
+          await seedInitialWorkspaceIfEmpty();
+        } catch {
+          /* next boot retries (seeded_v1 is only set on full success) */
+        }
         await reloadVault();
       } catch {
         // Storage unavailable/corrupt must never strand the user on the
-        // splash screen: fall through with in-memory defaults.
-        setSettings(DEFAULT_SETTINGS);
-        setAccount(DEFAULT_ACCOUNT);
-        setUnlocked(true);
+        // splash screen: fall through with in-memory defaults — but only
+        // when settings never loaded. A failure AFTER a successful settings
+        // read must not silently override them (that fail-opened an enabled
+        // app PIN lock for the session).
+        if (!settingsLoaded) {
+          setSettings(DEFAULT_SETTINGS);
+          setAccount(DEFAULT_ACCOUNT);
+          setUnlocked(true);
+        }
       } finally {
         setHydrated(true);
       }
@@ -188,7 +238,12 @@ export default function App() {
     try {
       await setMeta('settings', next);
     } catch {
-      pushToast('Failed to save settings (storage unavailable).', 'error');
+      pushToast(
+        settings.language === 'id'
+          ? 'Gagal menyimpan pengaturan (penyimpanan tidak tersedia).'
+          : 'Failed to save settings (storage unavailable).',
+        'error'
+      );
     }
   };
 
@@ -197,36 +252,89 @@ export default function App() {
     try {
       await setMeta('account', next);
     } catch {
-      pushToast('Failed to save account (storage unavailable).', 'error');
+      pushToast(
+        settings.language === 'id'
+          ? 'Gagal menyimpan akun (penyimpanan tidak tersedia).'
+          : 'Failed to save account (storage unavailable).',
+        'error'
+      );
     }
   };
 
+  // Central document persistence errors: toast (localized) + rethrow so
+  // callers don't stack a false success toast on top. The global
+  // unhandledrejection handler below dedupes the rethrow.
+  const storageErrorToast = (whatId: string, whatEn: string) =>
+    pushToast(
+      settings.language === 'id'
+        ? `Gagal ${whatId} (penyimpanan penuh?)`
+        : `Failed to ${whatEn} (storage full?)`,
+      'error'
+    );
+
   const handleSaveDocument = async (doc: DocumentItem) => {
-    await saveDocument(doc);
-    await reloadVault();
+    try {
+      await saveDocument(doc);
+      await reloadVault();
+    } catch (err) {
+      storageErrorToast('menyimpan dokumen', 'save document');
+      throw err;
+    }
   };
 
   const handleUpdateDocument = async (doc: DocumentItem) => {
-    await saveDocument(doc);
-    if (viewerDoc?.id === doc.id) {
-      setViewerDoc(doc);
+    try {
+      await saveDocument(doc);
+      if (viewerDoc?.id === doc.id) {
+        setViewerDoc(doc);
+      }
+      await reloadVault();
+    } catch (err) {
+      storageErrorToast('memperbarui dokumen', 'update document');
+      throw err;
     }
-    await reloadVault();
   };
 
   const handleSoftDeleteDocument = async (docId: string) => {
-    await softDeleteDocument(docId);
-    if (viewerDoc?.id === docId) setViewerDoc(null);
-    await reloadVault();
+    try {
+      await softDeleteDocument(docId);
+      if (viewerDoc?.id === docId) setViewerDoc(null);
+      await reloadVault();
+    } catch (err) {
+      storageErrorToast('memindahkan dokumen ke sampah', 'move document to trash');
+      throw err;
+    }
     pushToast(settings.language === 'id' ? 'Dipindahkan ke Sampah.' : 'Moved to Trash.');
   };
 
   const handleOpenDocument = async (doc: DocumentItem) => {
     const updated = { ...doc, lastOpenedAt: Date.now() };
-    await saveDocument(updated);
+    try {
+      await saveDocument(updated);
+    } catch {
+      storageErrorToast('membuka dokumen', 'open document');
+      return;
+    }
     setViewerDoc(updated);
-    reloadVault();
+    await reloadVault().catch(() => undefined);
   };
+
+  // Last-resort reporter for bare-await call sites that never catch (tool
+  // handlers, folder ops): one localized toast per failure burst instead
+  // of a silent unhandled rejection. pushToast dedupe absorbs cases where
+  // a central handler already reported the same failure.
+  useEffect(() => {
+    const onUnhandled = () => {
+      pushToast(
+        settings.language === 'id'
+          ? 'Terjadi kesalahan. Perubahan terakhir mungkin tidak tersimpan.'
+          : 'Something went wrong. Your last change may not have been saved.',
+        'error'
+      );
+    };
+    window.addEventListener('unhandledrejection', onUnhandled);
+    return () => window.removeEventListener('unhandledrejection', onUnhandled);
+  }, [pushToast, settings.language]);
 
   const handleOpenScanner = (mode: ScanModeId) => {
     setScannerMode(mode);
@@ -267,6 +375,13 @@ export default function App() {
 
   if (showLanding) {
     return (
+      <React.Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#000000] text-zinc-600 dark:text-[#d6d6d5] text-sm">
+            OpenScan...
+          </div>
+        }
+      >
       <LandingPage
         language={settings.language}
         onToggleLanguage={() =>
@@ -285,6 +400,7 @@ export default function App() {
           }
         }}
       />
+      </React.Suspense>
     );
   }
 
@@ -400,7 +516,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigateLanding(true)}
-            className="lg:hidden min-h-[36px] px-3 rounded-full border border-zinc-200 dark:border-[#1d1d1d] text-[11px] font-medium text-zinc-700 dark:text-[#e5e5e4] whitespace-nowrap"
+            className="lg:hidden min-h-[40px] px-3 rounded-full border border-zinc-200 dark:border-[#1d1d1d] text-[11px] font-medium text-zinc-700 dark:text-[#e5e5e4] whitespace-nowrap"
           >
             Info
           </button>
@@ -408,8 +524,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-zinc-600 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b]"
-              aria-label="Global Search"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-600 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b]"
+              aria-label={settings.language === 'id' ? 'Pencarian Global' : 'Global Search'}
             >
               <Search className="w-4 h-4" />
             </button>
@@ -422,7 +538,8 @@ export default function App() {
                 language: settings.language === 'en' ? 'id' : 'en',
               })
             }
-            className="min-h-[36px] px-3 rounded-full border border-zinc-200 dark:border-[#1d1d1d] text-xs font-mono font-medium text-zinc-800 dark:text-[#f9f8f9] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b] whitespace-nowrap"
+            className="min-h-[40px] px-3 rounded-full border border-zinc-200 dark:border-[#1d1d1d] text-xs font-mono font-medium text-zinc-800 dark:text-[#f9f8f9] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b] whitespace-nowrap"
+            aria-label={settings.language === 'id' ? 'Ganti bahasa (English)' : 'Switch language (Bahasa Indonesia)'}
           >
             {settings.language.toUpperCase()}
           </button>
@@ -434,8 +551,8 @@ export default function App() {
                 theme: settings.theme === 'light' ? 'dark' : 'light',
               })
             }
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full text-zinc-600 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b]"
-            aria-label="Toggle Theme"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-zinc-600 dark:text-[#d6d6d5] hover:bg-zinc-100 dark:hover:bg-[#0b0b0b]"
+            aria-label={settings.language === 'id' ? 'Ganti Tema' : 'Toggle Theme'}
           >
             {settings.theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
@@ -468,36 +585,60 @@ export default function App() {
             activeFolderId={activeFolderId}
             onSelectFolder={setActiveFolderId}
             onCreateFolder={async (name) => {
-              await saveFolder({
-                id: `fld-${Date.now()}`,
-                name,
-                color: '#a3cfff',
-                createdAt: Date.now(),
-              });
-              await reloadVault();
+              try {
+                await saveFolder({
+                  id: `fld-${Date.now()}`,
+                  name,
+                  color: '#a3cfff',
+                  createdAt: Date.now(),
+                });
+                await reloadVault();
+              } catch {
+                storageErrorToast('membuat folder', 'create folder');
+                return;
+              }
               pushToast(settings.language === 'id' ? `Folder "${name}" dibuat.` : `Folder "${name}" created.`);
             }}
             onDeleteFolder={async (id) => {
-              await deleteFolder(id);
-              if (activeFolderId === id) setActiveFolderId(null);
-              await reloadVault();
+              try {
+                await deleteFolder(id);
+                if (activeFolderId === id) setActiveFolderId(null);
+                await reloadVault();
+              } catch {
+                storageErrorToast('menghapus folder', 'delete folder');
+              }
             }}
             onOpenDocument={handleOpenDocument}
             onToggleStar={(doc) => handleUpdateDocument({ ...doc, starred: !doc.starred })}
             onDeleteDocument={handleSoftDeleteDocument}
             onRestoreDocument={async (id) => {
-              await restoreDocument(id);
-              await reloadVault();
+              try {
+                await restoreDocument(id);
+                await reloadVault();
+              } catch {
+                storageErrorToast('memulihkan dokumen', 'restore document');
+                return;
+              }
               pushToast(settings.language === 'id' ? 'Dokumen dipulihkan.' : 'Document restored.');
             }}
             onPermanentDeleteDocument={async (id) => {
-              await deleteDocument(id);
-              await reloadVault();
+              try {
+                await deleteDocument(id);
+                await reloadVault();
+              } catch {
+                storageErrorToast('menghapus dokumen permanen', 'permanently delete document');
+                return;
+              }
               pushToast(settings.language === 'id' ? 'Dihapus permanen.' : 'Deleted permanently.');
             }}
             onEmptyTrash={async () => {
-              await emptyTrashDocuments();
-              await reloadVault();
+              try {
+                await emptyTrashDocuments();
+                await reloadVault();
+              } catch {
+                storageErrorToast('mengosongkan sampah', 'empty trash');
+                return;
+              }
               pushToast(settings.language === 'id' ? 'Sampah dikosongkan.' : 'Trash emptied.');
             }}
             onLaunchTool={(t) => handleLaunchTool(t)}
@@ -533,7 +674,7 @@ export default function App() {
           type="button"
           onClick={() => handleOpenScanner('document')}
           className="no-print lg:hidden fixed bottom-20 right-4 z-30 h-13 w-13 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] border border-zinc-300 dark:border-[#1d1d1d] shadow-lg flex items-center justify-center active:scale-95 transition-transform"
-          aria-label="Scan Document"
+          aria-label={settings.language === 'id' ? 'Pindai Dokumen' : 'Scan Document'}
         >
           <Camera className="w-5 h-5" />
         </button>
@@ -562,7 +703,9 @@ export default function App() {
         })}
       </nav>
 
-      {/* Modals & Workspaces */}
+      {/* Modals & Workspaces (lazy chunks; Suspense fallback null = brief
+          blank while the local chunk parses, invisible in practice) */}
+      <React.Suspense fallback={null}>
       <GlobalSearchModal
         key={searchOpen ? 'search-open' : 'search-closed'}
         isOpen={searchOpen}
@@ -570,6 +713,7 @@ export default function App() {
         language={settings.language}
         documents={documents}
         folders={folders}
+        onOpenScanner={() => handleOpenScanner('document')}
         onOpenDocument={handleOpenDocument}
         onSelectFolder={(fid) => {
           setActiveFolderId(fid);
@@ -634,28 +778,52 @@ export default function App() {
         language={settings.language}
         defaultPaperSize={settings.defaultPaperSize}
         activeFolderId={activeFolderId}
-        onClose={() => setActiveToolId(null)}
+        onClose={() => {
+          setActiveToolId(null);
+          setToolDoc(null);
+        }}
         onSaveDocument={handleSaveDocument}
         onUpdateDocument={handleUpdateDocument}
         onSaveSignature={async (sig) => {
-          await saveSignature(sig);
-          await reloadVault();
+          try {
+            await saveSignature(sig);
+            await reloadVault();
+          } catch (err) {
+            storageErrorToast('menyimpan tanda tangan', 'save signature');
+            throw err;
+          }
         }}
         onDeleteSignature={async (id) => {
-          await deleteSignature(id);
-          await reloadVault();
+          try {
+            await deleteSignature(id);
+            await reloadVault();
+          } catch (err) {
+            storageErrorToast('menghapus tanda tangan', 'delete signature');
+            throw err;
+          }
         }}
         onToast={(m) => pushToast(m, 'success')}
       />
+      </React.Suspense>
 
       <OfflineIndicator language={settings.language} />
 
       {/* Toast Stack */}
-      <div className="no-print fixed top-16 right-4 z-50 space-y-2 pointer-events-none">
+      <div
+        className="no-print fixed top-16 right-4 z-50 space-y-2 pointer-events-none"
+        role="status"
+        aria-live="polite"
+      >
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="border border-zinc-200 dark:border-[#1d1d1d] bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] px-4 py-2 text-xs font-medium shadow-lg"
+            className={`border px-4 py-2 text-xs font-medium shadow-lg max-w-xs ${
+              t.tone === 'error'
+                ? 'border-red-900 bg-[#b91c1c] text-white'
+                : t.tone === 'warning'
+                  ? 'border-amber-700 bg-[#b45309] text-white'
+                  : 'border-zinc-200 dark:border-[#1d1d1d] bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404]'
+            }`}
           >
             {t.text}
           </div>

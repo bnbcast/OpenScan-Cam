@@ -71,8 +71,17 @@ export const DEFAULT_ACCOUNT: AccountState = {
   feedbackLog: [],
 };
 
+const DB_OPEN_TIMEOUT_MS = 8000;
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('IndexedDB open timed out (blocked by another tab?)'));
+      }
+    }, DB_OPEN_TIMEOUT_MS);
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -82,19 +91,65 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORES.cache)) db.createObjectStore(STORES.cache, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(STORES.meta)) db.createObjectStore(STORES.meta, { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onblocked = () => {
+      // Another tab holds an older connection open. Keep waiting — the
+      // timeout above bounds the hang so boot can fall back to defaults.
+    };
+    req.onsuccess = () => {
+      if (settled) {
+        // Timed out already: close the late connection instead of leaking.
+        try {
+          req.result.close();
+        } catch {
+          /* noop */
+        }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      const db = req.result;
+      // Never let a leaked connection block a future schema upgrade.
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          /* noop */
+        }
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(req.error);
+      }
+    };
   });
+}
+
+function closeDb(db: IDBDatabase): void {
+  try {
+    db.close();
+  } catch {
+    /* noop */
+  }
 }
 
 async function getAllFromStore<T>(storeName: string): Promise<T[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readonly');
-    const store = tx.objectStore(storeName);
-    const req = store.getAll();
-    req.onsuccess = () => resolve((req.result as T[]) || []);
-    req.onerror = () => reject(req.error);
+    const req = tx.objectStore(storeName).getAll();
+    req.onsuccess = () => {
+      const result = (req.result as T[]) || [];
+      closeDb(db);
+      resolve(result);
+    };
+    req.onerror = () => {
+      closeDb(db);
+      reject(req.error);
+    };
   });
 }
 
@@ -103,8 +158,15 @@ async function getOneFromStore<T>(storeName: string, key: string): Promise<T | u
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readonly');
     const req = tx.objectStore(storeName).get(key);
-    req.onsuccess = () => resolve(req.result as T | undefined);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const result = req.result as T | undefined;
+      closeDb(db);
+      resolve(result);
+    };
+    req.onerror = () => {
+      closeDb(db);
+      reject(req.error);
+    };
   });
 }
 
@@ -113,8 +175,18 @@ async function putInStore<T>(storeName: string, value: T): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).put(value);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      closeDb(db);
+      resolve();
+    };
+    tx.onerror = () => {
+      closeDb(db);
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      closeDb(db);
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    };
   });
 }
 
@@ -123,8 +195,18 @@ async function deleteFromStore(storeName: string, key: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      closeDb(db);
+      resolve();
+    };
+    tx.onerror = () => {
+      closeDb(db);
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      closeDb(db);
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    };
   });
 }
 
@@ -133,21 +215,45 @@ async function clearStore(storeName: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      closeDb(db);
+      resolve();
+    };
+    tx.onerror = () => {
+      closeDb(db);
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      closeDb(db);
+      reject(tx.error ?? new Error('IndexedDB transaction aborted'));
+    };
   });
 }
 
 export async function getMeta<T>(key: string, fallback: T): Promise<T> {
-  const db = await openDb();
+  let db: IDBDatabase;
+  try {
+    db = await openDb();
+  } catch {
+    return fallback;
+  }
   return new Promise((resolve) => {
-    const tx = db.transaction(STORES.meta, 'readonly');
-    const req = tx.objectStore(STORES.meta).get(key);
-    req.onsuccess = () => {
-      const row = req.result as { key: string; value: T } | undefined;
-      resolve(row ? row.value : fallback);
-    };
-    req.onerror = () => resolve(fallback);
+    try {
+      const tx = db.transaction(STORES.meta, 'readonly');
+      const req = tx.objectStore(STORES.meta).get(key);
+      req.onsuccess = () => {
+        const row = req.result as { key: string; value: T } | undefined;
+        closeDb(db);
+        resolve(row && row.value !== undefined ? row.value : fallback);
+      };
+      req.onerror = () => {
+        closeDb(db);
+        resolve(fallback);
+      };
+    } catch {
+      closeDb(db);
+      resolve(fallback);
+    }
   });
 }
 
@@ -206,7 +312,11 @@ export async function emptyTrashDocuments(): Promise<void> {
 }
 
 export async function loadSignatures(): Promise<SignatureAsset[]> {
-  return getAllFromStore<SignatureAsset>(STORES.signatures);
+  const rows = await getAllFromStore<SignatureAsset>(STORES.signatures);
+  // Drop corrupt/legacy rows instead of letting them crash stats/render.
+  return rows.filter(
+    (s) => !!s && typeof s.id === 'string' && typeof s.dataUrl === 'string' && typeof s.label === 'string'
+  );
 }
 export async function saveSignature(sig: SignatureAsset): Promise<void> {
   return putInStore(STORES.signatures, sig);
