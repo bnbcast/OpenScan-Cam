@@ -44,10 +44,13 @@
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
     /* Single authoritative safe-area pair: browser env() merged with the
        CSS variables Capacitor's SystemBars injects (--safe-area-inset-*).
-       Bottom has a 12px floor so the shutter never sits in the Android
-       gesture bar even when a WebView reports all-zero insets. */
+       Bottom has a 48px floor: devices with a 3-button navigation bar
+       (~48dp) whose WebView reports zero insets would otherwise leave the
+       shutter/tab bar underneath the system buttons. On gesture-nav
+       devices the real inset (24-34px) is raised to the same floor, which
+       only costs a little vertical space. */
     --sat: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
-    --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px), 12px);
+    --sab: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px), 48px);
     --sal: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
     --sar: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
   }

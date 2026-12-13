@@ -560,7 +560,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-5xl mx-auto p-4 sm:p-6">
+      <main className="max-w-5xl mx-auto p-4 sm:p-6 pb-[calc(4.5rem+var(--sab))] lg:pb-6">
         {activeTab === 'home' && (
           <HomeView
             language={settings.language}
@@ -673,7 +673,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleOpenScanner('document')}
-          className="no-print lg:hidden fixed bottom-20 right-4 z-30 h-13 w-13 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] border border-zinc-300 dark:border-[#1d1d1d] shadow-lg flex items-center justify-center active:scale-95 transition-transform"
+          className="no-print lg:hidden fixed bottom-[calc(4.5rem+var(--sab))] right-4 z-30 h-13 w-13 rounded-full bg-[#040404] dark:bg-[#ededed] text-[#f9f8f9] dark:text-[#040404] border border-zinc-300 dark:border-[#1d1d1d] shadow-lg flex items-center justify-center active:scale-95 transition-transform"
           aria-label={settings.language === 'id' ? 'Pindai Dokumen' : 'Scan Document'}
         >
           <Camera className="w-5 h-5" />
@@ -681,7 +681,7 @@ export default function App() {
       )}
 
       {/* Mobile Fixed 4-Tab Bottom Navigation Bar (56px height) */}
-      <nav className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 dark:bg-[#000000]/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#1d1d1d] grid grid-cols-4 items-center">
+      <nav className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-40 min-h-14 pb-[var(--sab)] bg-white/95 dark:bg-[#000000]/95 backdrop-blur-md border-t border-zinc-200 dark:border-[#1d1d1d] grid grid-cols-4 items-center">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

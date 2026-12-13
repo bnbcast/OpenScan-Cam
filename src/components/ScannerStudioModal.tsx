@@ -420,6 +420,16 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
     }
   }, []);
 
+  // Blurred-backdrop twin of the stage video (same stream, decorative):
+  // fills the letterbox area around the aspect-correct stage so the screen
+  // still feels full-bleed without cropping the 1x field of view.
+  const attachBackdropRef = useCallback((el: HTMLVideoElement | null) => {
+    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current;
+      el.play().catch(() => {});
+    }
+  }, []);
+
   useEffect(() => {
     const onVis = () => setDocumentVisible(!document.hidden);
     document.addEventListener('visibilitychange', onVis);
@@ -2414,7 +2424,7 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
             </div>
           </div>
         ) : activePage === null || activeIdx === null ? (
-          <div className="absolute inset-0">
+          <div className="absolute inset-0 flex items-center justify-center [container-type:size]">
             {/* Banners float over the preview under the HUD (capture view is
                 full-bleed; taps pass through except on the banners). */}
             <div className="absolute inset-x-3 top-[calc(68px+var(--sat))] z-30 space-y-2 pointer-events-none [&>*]:pointer-events-auto">
@@ -2565,7 +2575,24 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
 
             </div>
 
-            {/* Live Camera Stage — full-bleed like a stock camera viewfinder;
+            {/* Blurred backdrop fill (decorative twin video): the stage box
+                keeps the target aspect (3:4 / 16:9) so 1x FOV matches a
+                stock camera; this fills the remaining screen area. */}
+            {cameraActive && (
+              <video
+                ref={attachBackdropRef}
+                autoPlay
+                muted
+                playsInline
+                aria-hidden="true"
+                style={{
+                  transform: `scale(${zoomLevel}) scaleX(${cameraFacing === 'user' ? -1 : 1})`,
+                }}
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover blur-2xl brightness-[0.55] saturate-[1.2]"
+              />
+            )}
+
+            {/* Live Camera Stage — largest targetAR box fitting the screen;
                 capture crops this exact box via stageBoxAR() (WYSIWYG). */}
             <div
               onClick={handleTapToFocus}
@@ -2589,7 +2616,11 @@ export const ScannerStudioModal: React.FC<ScannerStudioModalProps> = ({
                 pinchStartDistRef.current = null;
               }}
               ref={stageRef}
-              className={`absolute inset-0 overflow-hidden bg-[#0b0b0b] [container-type:size] ${
+              style={{
+                aspectRatio: `${targetAR}`,
+                width: `min(100cqw, calc(100cqh * ${targetAR}))`,
+              }}
+              className={`relative h-auto shrink-0 overflow-hidden bg-[#0b0b0b] [container-type:size] ${
                 flashMode === 'fill'
                   ? 'shadow-[inset_0_0_0_4px_#ffffff]'
                   : flashMode === 'led'
